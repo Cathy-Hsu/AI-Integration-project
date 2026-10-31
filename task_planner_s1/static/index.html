@@ -1,0 +1,1561 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FAF6F1">
+<title>任務簿 System 1</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500&family=Noto+Serif+TC:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#FAF6F1; --paper:#FFFDFA; --ink:#5B4E52; --ink-soft:#9A8C90; --line-c:#EADCD6;
+  --rose:#F7E6E6; --rose-d:#D9A7AE; --rose-dd:#B9808A;
+  --sage:#E8EEE2; --sage-d:#AFC2A2; --sage-dd:#6F8664;
+  --lilac:#EFEAF4; --lilac-d:#C3B4D3;
+  --cream:#F7EEDD; --cream-d:#DCC393;
+  --line:1px solid var(--line-c); --r:22px; --r-s:12px;
+  --shadow:0 6px 24px rgba(150,110,110,.08);
+  --serif:"Noto Serif TC","Songti TC","PMingLiU",serif;
+  --font:"Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;
+  --nav-h:72px; --safe-b:env(safe-area-inset-bottom,0px);
+  --app-w:430px; /* always a phone-width layout, even on desktop */
+  --petals:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cg opacity='.5'%3E%3Cg transform='translate(30 34)' fill='%23F1DADA'%3E%3Cellipse cy='-5' rx='3' ry='5'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(72)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(144)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(216)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(288)'/%3E%3Ccircle r='2' fill='%23EAD3A6'/%3E%3C/g%3E%3Cpath d='M112 104q8-6 16 0q-8 6-16 0z' fill='%23DCE6D2'/%3E%3Cpath d='M120 118q6-7 13-3q-6 7-13 3z' fill='%23DCE6D2'/%3E%3Cellipse cx='96' cy='40' rx='2.4' ry='4' fill='%23EADFF2' transform='rotate(30 96 40)'/%3E%3Cellipse cx='44' cy='128' rx='2.4' ry='4' fill='%23F1DADA' transform='rotate(-40 44 128)'/%3E%3C/g%3E%3C/svg%3E");
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background-color:var(--bg); background-image:var(--petals); background-size:160px 160px;
+  color:var(--ink); font-family:var(--font); font-weight:400; font-size:15px; line-height:1.7; letter-spacing:.02em;
+  -webkit-tap-highlight-color:transparent;
+}
+@media (min-width:600px){
+  body{background:#F1E8E3}
+  body::before{content:"";position:fixed;top:0;bottom:0;left:50%;width:var(--app-w);transform:translateX(-50%);z-index:-1;
+    background-color:var(--bg);background-image:var(--petals);background-size:160px 160px;box-shadow:0 0 60px rgba(150,110,110,.15)}
+}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+.wrap{max-width:var(--app-w);margin:0 auto;padding:14px 16px calc(var(--nav-h) + var(--safe-b) + 26px)}
+.card{background:var(--paper);border:var(--line);border-radius:var(--r);padding:18px;box-shadow:var(--shadow)}
+.page{display:flex;flex-direction:column;gap:18px}
+.page[hidden]{display:none}
+.page.in{animation:fadeUp .5s ease-out}
+h1,h2,h3{margin:0;font-family:var(--serif);font-weight:600;letter-spacing:.08em}
+h2{font-size:1.12rem;display:flex;align-items:center;gap:8px}
+.orn svg{width:28px;height:28px;display:block}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+small,.soft{color:var(--ink-soft)}
+.hint{font-size:.78rem;color:var(--ink-soft);margin:6px 0 0}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:4;background:rgba(250,246,241,.9);backdrop-filter:blur(8px);
+  border-bottom:var(--line);padding:calc(8px + env(safe-area-inset-top,0px)) 16px 8px;max-width:var(--app-w);margin:0 auto}
+.top .in{display:flex;align-items:center;gap:8px}
+.top .logo svg{width:34px;height:34px;display:block}
+.top h1{font-size:1.15rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.12em}
+.sys{font-family:var(--font);font-weight:400;font-size:.66rem;letter-spacing:.06em;border:1px solid var(--cream-d);background:var(--cream);border-radius:999px;padding:0 7px;vertical-align:3px;margin-left:4px}
+
+/* bottom tab bar */
+.tabbar{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:min(var(--app-w),100%);z-index:5;
+  background:rgba(255,253,250,.94);backdrop-filter:blur(8px);border-top:var(--line);padding:6px 8px calc(6px + var(--safe-b))}
+.tabbar .in{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.tab{position:relative;display:flex;flex-direction:column;align-items:center;padding:4px 0 3px;border-radius:16px;
+  color:var(--ink-soft);text-decoration:none;font-size:.72rem;letter-spacing:.12em;transition:background .3s,color .3s}
+.tab svg{width:30px;height:30px;display:block;opacity:.75;transition:opacity .3s}
+.tab[aria-current="page"]{color:var(--rose-dd);background:var(--rose);font-weight:500}
+.tab[aria-current="page"] svg{opacity:1;animation:bloom .6s ease-out}
+.tab:focus-visible{outline:2px solid var(--rose-d);outline-offset:1px}
+.nb{position:absolute;top:0;left:calc(50% + 8px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:var(--rose-d);color:#fff;font-size:.66rem;letter-spacing:0;display:grid;place-items:center;line-height:1}
+.nb[hidden]{display:none}
+
+/* buttons & inputs */
+.btn{border:var(--line);border-radius:999px;background:var(--paper);padding:6px 16px;cursor:pointer;color:var(--ink);
+  box-shadow:0 2px 8px rgba(150,110,110,.08);transition:background .25s,box-shadow .25s,transform .25s;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.5;cursor:wait}
+.btn.pink{background:var(--rose-d);border-color:var(--rose-d);color:#fff}
+.btn.blue{background:var(--sage);border-color:var(--sage-d)}
+.btn.purple{background:var(--lilac);border-color:var(--lilac-d)}
+.btn.yellow{background:var(--cream);border-color:var(--cream-d)}
+.btn.sm{padding:2px 12px;font-size:.85rem}
+.btn.icon{padding:1px 9px}
+.seg{display:inline-flex;border:var(--line);border-radius:999px;padding:2px;background:#fff}
+.seg button{border:0;background:none;border-radius:999px;padding:1px 14px;font-size:.85rem;cursor:pointer;color:var(--ink-soft)}
+.seg button[aria-pressed="true"]{background:var(--rose);color:var(--rose-dd)}
+.seg button:focus-visible{outline:2px solid var(--rose-d)}
+.field{display:flex;flex-direction:column;gap:4px;font-size:.88rem;color:var(--ink-soft)}
+.field input,.field select,.field textarea,.inp{border:var(--line);border-radius:var(--r-s);padding:7px 11px;background:#fff;min-width:0;width:100%;font-size:16px;color:var(--ink);transition:border-color .2s,box-shadow .2s}
+.field input:focus,.field select:focus,.field textarea:focus,.inp:focus{outline:none;border-color:var(--rose-d);box-shadow:0 0 0 3px var(--rose)}
+.btn:focus-visible,.day:focus-visible,.mday:focus-visible,.issue:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.chip{display:inline-block;border:1px solid var(--kd,var(--line-c));border-radius:999px;padding:0 10px;font-size:.76rem;line-height:1.6;background:var(--paper)}
+.k-report{--k:var(--sage);--kd:var(--sage-d)} .k-exam{--k:var(--lilac);--kd:var(--lilac-d)}
+.k-event{--k:var(--rose);--kd:var(--rose-d)} .k-other{--k:var(--cream);--kd:var(--cream-d)}
+.k-class{--k:#F3F6EF;--kd:var(--sage-d)}
+.chip.k{background:var(--k)}
+
+/* AI status line, raw output */
+.aistat{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:.78rem;color:var(--ink-soft);margin-top:10px}
+.aistat.stale{color:var(--rose-dd)}
+.raw{white-space:pre-wrap;font-size:.75rem;background:#FBF6F2;border:var(--line);border-radius:10px;padding:8px;max-height:220px;overflow:auto;margin:6px 0 0}
+details summary{cursor:pointer;font-size:.8rem;color:var(--ink-soft)}
+
+/* about card (settings page) */
+.hero{text-align:center;overflow:hidden;background:linear-gradient(180deg,var(--paper),#FBF1EE)}
+.hero svg{width:100%;max-width:330px;height:auto;display:block;margin:0 auto}
+.hero h3{font-size:1.15rem;letter-spacing:.2em;margin-top:4px}
+.hero p{margin:4px 0 14px;color:var(--ink-soft);font-size:.88rem}
+.hero .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.badge{display:inline-flex;align-items:center;gap:6px;border:var(--line);border-radius:999px;padding:1px 12px;background:var(--paper);font-size:.8rem;white-space:nowrap;color:var(--ink-soft)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--cream-d)}
+.dot.on{background:var(--sage-d)}
+
+/* forms */
+.kinds{display:flex;gap:8px;flex-wrap:wrap}
+.kinds label{cursor:pointer}
+.kinds input{position:absolute;opacity:0;pointer-events:none}
+.kinds span{display:inline-flex;align-items:center;gap:4px;border:var(--line);border-radius:999px;padding:2px 14px 2px 4px;background:#fff;color:var(--ink);transition:background .25s,border-color .25s}
+.kinds span svg{width:26px;height:26px}
+.kinds input:checked+span{background:var(--k);border-color:var(--kd)}
+.kinds input:focus-visible+span{outline:2px solid var(--rose-d);outline-offset:2px}
+form.stack{display:flex;flex-direction:column;gap:12px}
+.check{display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--ink)}
+.check input,.task .title input,.subs li input{width:17px;height:17px;accent-color:var(--rose-d)}
+
+/* task list */
+.tasks{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:12px}
+.task{position:relative;border:var(--line);border-radius:18px;background:var(--paper);padding:12px 12px 12px 18px;scroll-margin:90px;overflow:hidden}
+.task::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--kd)}
+.task.flash{animation:glow 1.4s ease 2}
+.task .head{display:flex;gap:10px;align-items:flex-start}
+.task .ico svg{width:38px;height:38px}
+.task .main{flex:1;min-width:0}
+.task .title{font-weight:500;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.task .meta{font-size:.8rem;color:var(--ink-soft);display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:3px}
+.task.done .title span{text-decoration:line-through;opacity:.55}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-top:10px}
+.subs{list-style:none;margin:10px 0 0;padding:0 0 0 12px;border-left:1px dashed var(--kd);display:flex;flex-direction:column;gap:6px}
+.subs li{display:flex;align-items:center;gap:6px;font-size:.86rem;flex-wrap:wrap}
+.subs li .t{flex:1;min-width:110px}
+.subs li.done .t{text-decoration:line-through;opacity:.5}
+.empty{text-align:center;padding:14px;color:var(--ink-soft);font-size:.9rem}
+.empty svg{width:110px;height:auto;display:block;margin:0 auto 6px}
+
+/* calendar: week strip */
+.calbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 12px}
+.calbar .label{font-family:var(--serif);font-size:1rem;letter-spacing:.1em;text-align:center;flex:1}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.grid-loading .day,.grid-loading .mday{animation:breathe 1.6s ease-in-out infinite}
+.day{border:var(--line);border-radius:18px;padding:7px 2px 6px;background:var(--paper);min-height:86px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;transition:background .3s,border-color .3s,box-shadow .3s,transform .3s}
+.day .wd{font-size:.7rem;color:var(--ink-soft);line-height:1.2}
+.day .dn{font-family:var(--serif);font-weight:400;font-size:1.15rem;line-height:1.3}
+.day.weekend,.mday.weekend{background:#FBF3EA}
+.day.today,.mday.today{border-color:var(--rose-d)}
+.day.today .wd{color:var(--rose-dd)}
+.day.sel{background:var(--rose);border-color:var(--rose-d);box-shadow:0 6px 16px rgba(201,143,152,.25);transform:translateY(-2px)}
+.day.blocked,.mday.blocked{background:repeating-linear-gradient(45deg,var(--paper) 0 6px,var(--rose) 6px 12px)}
+.day.past{opacity:.55}
+.day .x{font-size:.68rem;color:var(--rose-dd)}
+.marks{display:flex;gap:3px;align-items:center;justify-content:center;min-height:15px;font-size:.68rem;color:var(--ink-soft)}
+.flag{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rose-d);box-shadow:0 0 0 2px var(--rose)}
+.edot{display:inline-block;width:7px;height:7px;border-radius:2px;background:var(--lilac-d)}
+.cap{display:block;height:5px;border-radius:999px;background:var(--line-c);overflow:hidden}
+.day .cap{width:70%}
+.cap i{display:block;height:100%;border-radius:999px;background:var(--sage-d)}
+.cap.full i{background:var(--rose-d)}
+/* calendar: month grid */
+.month{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.mhead{font-size:.7rem;color:var(--ink-soft);text-align:center;padding-bottom:2px}
+.mday{border:var(--line);border-radius:12px;background:var(--paper);min-height:58px;padding:4px 1px 3px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;transition:background .3s,border-color .3s}
+.mday .mn{font-family:var(--serif);font-size:.95rem;line-height:1.2}
+.mday .cap{width:70%;height:4px}
+.mday.out{opacity:.35}
+.mday.past:not(.out){opacity:.6}
+.mday.sel{background:var(--rose);border-color:var(--rose-d)}
+.mday .marks{min-height:9px;gap:2px}
+.mday .flag,.mday .edot{width:6px;height:6px}
+.legend{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:.74rem;color:var(--ink-soft);margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.bounce{animation:fadeUp .6s ease-out both;animation-delay:calc(var(--i,0) * 40ms)}
+.pop{animation:bloom .5s ease-out}
+
+.detail .dhd{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.detail .dhd svg{width:60px;height:auto;flex:none}
+.detail .dhd b{font-family:var(--serif);font-weight:600;letter-spacing:.08em}
+.detail .dhd .cap{margin-top:6px}
+.agenda{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.agh{font-size:.74rem;color:var(--ink-soft);margin:10px 0 -2px;letter-spacing:.1em}
+.ag{display:flex;gap:10px;align-items:center;border:1px solid var(--kd,var(--line-c));border-radius:14px;padding:7px 12px;background:var(--k,var(--paper));font-size:.9rem}
+.ag .tm{flex:none;border-radius:999px;background:rgba(255,255,255,.8);padding:0 8px;font-size:.74rem;color:var(--ink-soft)}
+.ag.fixed{border-style:dashed}
+.ag.due{background:var(--paper);border-color:var(--rose-d)}
+.ag.due .tm{background:var(--rose);color:var(--rose-dd)}
+.ag .x{margin-left:auto}
+
+/* timetable import */
+.ttimg{display:block;max-width:100%;max-height:180px;margin:0 auto;border:var(--line);border-radius:12px;object-fit:contain}
+.ttrows{display:flex;flex-direction:column;gap:10px}
+.ttrow{display:grid;grid-template-columns:minmax(0,1fr) 32px;gap:6px;align-items:start;border:var(--line);border-radius:14px;padding:8px;background:#F3F6EF}
+.ttrow .f{display:flex;flex-direction:column;gap:6px;min-width:0}
+.tt3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.ttrow .inp{padding:5px 8px}
+
+/* fixed schedule card */
+.fixlist{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.fixlist .ag.past{opacity:.5}
+.fixlist .grp{font-size:.74rem;color:var(--ink-soft);letter-spacing:.1em;margin-top:4px}
+
+/* checks */
+.sum{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.sum .chip{font-size:.82rem;padding:1px 12px}
+.lv-error{background:var(--rose);--kd:var(--rose-d)} .lv-warn{background:var(--cream);--kd:var(--cream-d)} .lv-info{background:var(--sage);--kd:var(--sage-d)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs .btn[aria-pressed="true"]{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
+.issues{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.issue{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--kd,var(--line-c));border-radius:14px;padding:9px 12px;cursor:pointer;font-size:.9rem}
+.issue .lv{flex:none;width:24px;height:24px;border:1px solid var(--kd,var(--line-c));border-radius:50%;display:grid;place-items:center;background:var(--paper);font-size:.78rem;color:var(--ink-soft)}
+.issue small{display:block;font-size:.76rem}
+
+/* chat */
+.chat{display:flex;flex-direction:column;gap:12px;height:max(260px,calc(100dvh - 400px));overflow-y:auto;padding:4px 2px;margin:14px 0}
+.msg{display:flex;gap:8px;align-items:flex-end;max-width:90%}
+.msg.me{align-self:flex-end;flex-direction:row-reverse}
+.msg .av{flex:none;width:34px;height:34px}
+.bubble{border:var(--line);border-radius:18px 18px 18px 6px;padding:9px 13px;background:var(--paper);overflow-wrap:anywhere;font-size:.92rem}
+.msg.me .bubble{background:var(--rose);border-color:var(--rose-d);border-radius:18px 18px 6px 18px}
+.trace{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.trace .chip{font-size:.7rem;background:var(--sage);--kd:var(--sage-d)}
+.trace .chip.bad{background:var(--rose);--kd:var(--rose-d)}
+.bubble .meta{display:block;font-size:.7rem;color:var(--ink-soft);margin-top:4px}
+.sugs{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 8px;margin-bottom:4px;scrollbar-width:none}
+.ask{display:flex;gap:8px}
+.typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--rose-d);animation:breathe 1.2s infinite}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+
+/* dialogs are bottom sheets inside the phone column */
+dialog{border:var(--line);border-bottom:0;border-radius:26px 26px 0 0;padding:0;width:min(var(--app-w),100vw);max-width:100vw;max-height:none;
+  margin:auto auto 0;background:var(--paper);color:var(--ink);box-shadow:0 -10px 40px rgba(120,90,90,.15)}
+dialog::backdrop{background:rgba(91,78,82,.22);backdrop-filter:blur(2px)}
+dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
+.dlg{padding:12px 18px calc(18px + var(--safe-b));display:flex;flex-direction:column;gap:12px;max-height:90dvh;overflow:auto}
+.dlg::before{content:"";align-self:center;width:40px;height:4px;border-radius:9px;background:var(--line-c);flex:none}
+.dlg-foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
+.steps{display:flex;flex-direction:column;gap:10px}
+.step{display:grid;grid-template-columns:28px minmax(0,1fr) 70px 32px;gap:6px;align-items:center}
+.step .due-in{grid-column:2/4}
+.step .n{width:26px;height:26px;border:1px solid var(--kd);border-radius:50%;display:grid;place-items:center;background:var(--k);font-family:var(--serif);font-size:.85rem}
+.step .dep{grid-column:2/-1;font-size:.74rem;color:var(--ink-soft);margin-top:-4px}
+.thinking{text-align:center;padding:20px;color:var(--ink-soft)}
+.thinking svg{width:100px}
+.deps{display:flex;flex-direction:column;gap:2px;max-height:150px;overflow:auto;border:var(--line);border-radius:var(--r-s);padding:6px 10px}
+#toast{position:fixed;left:50%;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);transform:translateX(-50%);z-index:10;border:var(--line);border-radius:999px;
+  background:var(--paper);padding:8px 18px;box-shadow:0 8px 24px rgba(150,110,110,.18);font-size:.9rem;
+  width:max-content;max-width:calc(min(var(--app-w),100vw) - 32px);display:none}
+#toast.show{display:block;animation:toastIn .45s ease-out}
+#toast.bad{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ===== soft layout: borderless pastel cards, an illustrated banner per page, stitched accents ===== */
+.top{border-bottom:0;background:rgba(250,246,241,.85)}
+.wrap{padding-top:14px}
+.page{gap:16px}
+.card{border:0;background:rgba(255,253,250,.88);border-radius:24px;box-shadow:0 4px 18px rgba(150,110,110,.07);padding:18px}
+.card h2{font-size:1.02rem}
+.card h2 .orn svg{width:24px;height:24px}
+.hero{background:rgba(255,253,250,.88)}
+/* page banner: soft colour, a stitched inner line, art on the right */
+.phero{position:relative;display:flex;align-items:center;gap:6px;min-height:128px;padding:18px 8px 18px 22px;border-radius:26px;
+  background:linear-gradient(135deg,var(--ph1),var(--ph2));box-shadow:0 6px 20px rgba(150,110,110,.1);overflow:hidden}
+.phero::after{content:"";position:absolute;inset:7px;border:1.5px dashed rgba(255,255,255,.85);border-radius:20px;pointer-events:none}
+.phero .pt{font-size:1.6rem;letter-spacing:.16em;margin:0}
+.phero p{margin:4px 0 0;font-size:.84rem;color:var(--ink-soft);line-height:1.6}
+.phero .txt{flex:1;min-width:0;position:relative;z-index:1}
+.phero .pa{flex:none;width:118px;margin-right:-4px}
+.phero .pa svg{width:100%;height:auto;display:block}
+.ph-rose{--ph1:#FBE9E9;--ph2:#F4D7DB} .ph-sage{--ph1:#EEF3E8;--ph2:#DCE8D2}
+.ph-cream{--ph1:#FBF3E4;--ph2:#F3E2C2} .ph-lilac{--ph1:#F3EFF8;--ph2:#E4DAF0}
+/* "today" card on the tasks page */
+.todaycard .agenda{margin-top:8px}
+.todaycard .none{font-size:.86rem;color:var(--ink-soft);margin:8px 0 0}
+.todaycard .next{display:flex;align-items:center;gap:8px;margin:10px 0 0;padding:8px 12px;border-radius:14px;background:#FCEDEE;font-size:.84rem}
+.todaycard .next b{font-weight:500}
+a.allbtn{text-decoration:none}
+/* "needs attention" strip on the tasks page */
+.notice{display:flex;align-items:center;gap:10px;padding:12px 16px;border-radius:20px;background:#FCEDEE;color:var(--rose-dd);text-decoration:none;font-size:.88rem;
+  box-shadow:0 3px 12px rgba(201,143,152,.15)}
+.notice[hidden]{display:none}
+.notice b{font-weight:500}
+.notice .go{margin-left:auto;font-size:1.2rem}
+/* tasks: soft tinted tiles, icon in a white circle */
+.tasks{gap:10px;margin-top:12px}
+.task{border:0;border-radius:20px;background:color-mix(in srgb,var(--k) 55%,#fff);padding:14px 14px 12px}
+.task::before{display:none}
+.task .ico{width:46px;height:46px;flex:none;border-radius:50%;background:rgba(255,255,255,.85);display:grid;place-items:center}
+.task .ico svg{width:34px;height:34px}
+.task .meta .chip.k{background:rgba(255,255,255,.75)}
+.task.flash{animation:glowbg 1.4s ease 2}
+.acts .btn{box-shadow:none;background:rgba(255,255,255,.8);border-color:transparent}
+.acts .btn.yellow{background:#fff;border-color:var(--cream-d)}
+.subs{border-left:1.5px dashed var(--kd);margin-left:22px}
+@keyframes glowbg{50%{box-shadow:0 0 0 4px var(--rose-d)}}
+/* calendar: borderless days, the selected one gets a soft fill */
+.week,.month{gap:2px}
+.day,.mday{border-color:transparent;background:none}
+.day.weekend,.mday.weekend{background:none}
+.day.weekend .wd,.day.weekend .dn,.mday.weekend .mn{color:var(--ink-soft)}
+.day.today,.mday.today{border-color:transparent}
+.day.today .dn,.mday.today .mn{color:var(--rose-dd);font-weight:600}
+.day.sel,.mday.sel{background:var(--rose);border-color:transparent;box-shadow:none;transform:none}
+.day.sel .dn,.mday.sel .mn{color:var(--rose-dd)}
+.mday{min-height:54px}
+.calbar .btn{border:0;box-shadow:none;background:none;font-size:1.4rem;padding:0 14px;color:var(--rose-dd)}
+/* agenda, schedule and check lists: timeline rows split by dashed lines */
+.agenda,.fixlist,.issues{gap:0}
+.ag,.issue{border:0;border-bottom:1px dashed var(--line-c);border-radius:0;background:none;padding:10px 2px}
+.ag:last-child,.issue:last-of-type{border-bottom:0}
+.ag .tm{background:var(--k,var(--paper));border:1px solid var(--kd,var(--line-c))}
+.ag.fixed .tm{background:var(--paper);border-style:dashed}
+.ag.due .tm{background:var(--rose);border-color:var(--rose-d)}
+/* checks: three explained categories, then tinted issue tiles with a suggestion */
+.cats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cat{border:0;border-radius:20px;padding:12px 8px 10px;background:rgba(255,253,250,.88);cursor:pointer;color:var(--ink);text-align:center;
+  box-shadow:0 3px 12px rgba(150,110,110,.07);display:flex;flex-direction:column;align-items:center;gap:2px;transition:background .25s}
+.cat .qi{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--q)}
+.cat .qi svg{width:30px;height:30px}
+.cat b{font-family:var(--serif);font-size:1.3rem;line-height:1.2}
+.cat .nm{font-size:.82rem;font-weight:500}
+.cat small{font-size:.68rem;line-height:1.4}
+.cat[aria-pressed="true"]{background:var(--q);box-shadow:0 0 0 2px var(--qd)}
+.cat:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
+.issues{gap:10px}
+.issues .issue{border:0;border-radius:18px;padding:12px 14px;background:color-mix(in srgb,var(--kd) 18%,#fff)}
+.issues .issue.lv-error{--kd:var(--rose-d)} .issues .issue.lv-warn{--kd:var(--cream-d)} .issues .issue.lv-info{--kd:var(--sage-d)}
+.issue .lv{background:#fff;border-color:var(--kd)}
+.issue .sg{display:block;margin-top:6px;padding:6px 10px;border-radius:12px;background:rgba(255,255,255,.75);font-size:.82rem;color:var(--ink)}
+.issue .sg::before{content:"✿ 建議　";color:var(--rose-dd)}
+.allbtn{border:0;background:none;color:var(--rose-dd);font-size:.82rem;cursor:pointer;padding:0}
+/* chat: a full-screen page with its own header; the app bars hide */
+body.chat-mode .top,body.chat-mode .tabbar{display:none}
+.chatpage{position:fixed;top:0;bottom:0;left:0;right:0;margin:0 auto;width:min(var(--app-w),100%);z-index:6;display:flex;flex-direction:column;
+  background-color:var(--bg);background-image:var(--petals);background-size:160px 160px}
+.chatpage[hidden]{display:none}
+.chatpage.in{animation:slideIn .35s ease-out}
+.chathead{display:flex;align-items:center;gap:8px;padding:calc(8px + env(safe-area-inset-top,0px)) 12px 8px 6px;
+  background:rgba(250,246,241,.92);backdrop-filter:blur(8px);border-bottom:var(--line)}
+.back{flex:none;width:42px;height:42px;border:0;border-radius:50%;background:none;color:var(--rose-dd);font-size:2.1rem;line-height:1;
+  cursor:pointer;display:grid;place-items:center;padding-bottom:5px;transition:background .2s}
+.back:hover,.back:focus-visible{background:var(--rose);outline:none}
+.chathead .av{flex:none;width:36px;height:36px}
+.chathead .av svg{width:100%;height:100%;display:block}
+.chathead .who{flex:1;min-width:0;line-height:1.35}
+.chathead h2{font-size:1.05rem}
+.chathead small{display:block;font-size:.72rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chatpage .chat{flex:1;height:auto;margin:0;padding:16px 14px}
+.chatfoot{padding:8px 12px calc(10px + var(--safe-b));background:rgba(255,253,250,.95);border-top:var(--line)}
+@keyframes slideIn{0%{opacity:0;transform:translateX(28px)}100%{opacity:1;transform:none}}
+
+/* ambient motion: slow and gentle */
+.sway{animation:sway 6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+.sway.b{animation-delay:-2s}.sway.c{animation-delay:-4s}
+.fall{animation:fall 9s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.fall.b{animation-delay:-3s}.fall.c{animation-delay:-6s}
+.glint{animation:breathe 3s ease-in-out infinite}
+.glint.b{animation-delay:1.2s}
+@keyframes sway{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}
+@keyframes fall{0%{transform:translate(0,-6px) rotate(0);opacity:0}20%{opacity:.9}80%{opacity:.9}100%{transform:translate(18px,26px) rotate(80deg);opacity:0}}
+@keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes fadeUp{0%{opacity:0;transform:translateY(10px)}100%{opacity:1;transform:none}}
+@keyframes bloom{0%{transform:scale(.9);opacity:.6}100%{transform:scale(1);opacity:1}}
+@keyframes sheetUp{0%{transform:translateY(100%)}100%{transform:none}}
+@keyframes toastIn{0%{opacity:0;transform:translate(-50%,10px)}100%{opacity:1;transform:translate(-50%,0)}}
+@keyframes glow{50%{box-shadow:0 0 0 5px var(--rose)}}
+
+@media (prefers-reduced-motion:reduce){
+  :root:not([data-motion="full"]) *,:root:not([data-motion="full"]) *::before{animation:none!important;transition:none!important}
+}
+:root[data-motion="reduce"] *,:root[data-motion="reduce"] *::before{animation:none!important;transition:none!important}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="in">
+    <span class="logo" id="logo"></span>
+    <h1>小日子任務簿<span class="sys">System 1</span></h1>
+    <span class="badge" id="todayBadge">今天 —</span>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- 任務 -->
+  <section class="page" id="page-tasks" aria-labelledby="listH">
+    <div class="phero ph-rose">
+      <div class="txt"><h1 class="pt" id="listH">任務清單</h1><p>給截止日和預估時數，<br>什麼時候做交給 AI 安排</p></div>
+      <span class="pa" data-art="tasks"></span>
+    </div>
+    <div class="card todaycard" id="todayCard" aria-live="polite"></div>
+    <a class="notice" id="taskNotice" href="#checks" hidden></a>
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="orn"></span>全部任務</h2>
+        <button class="btn pink sm" type="button" id="addOpen">＋ 新增</button>
+      </div>
+      <ul class="tasks" id="taskList"></ul>
+    </div>
+  </section>
+
+  <!-- 行事曆 -->
+  <section class="page" id="page-cal" aria-labelledby="calH" hidden>
+    <div class="phero ph-sage">
+      <div class="txt"><h1 class="pt" id="calH">行事曆</h1><p>課表、活動放進來，<br>AI 會在空檔幫你排任務</p></div>
+      <span class="pa" data-art="cal"></span>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="orn"></span>AI 排程</h2>
+        <div class="seg" role="group" aria-label="檢視方式">
+          <button type="button" data-view="week" aria-pressed="true">週</button>
+          <button type="button" data-view="month" aria-pressed="false">月</button>
+        </div>
+      </div>
+      <div class="calbar">
+        <button class="btn sm" id="prevP" type="button" aria-label="上一段">‹</button>
+        <span class="label" id="calLabel" aria-live="polite"></span>
+        <button class="btn sm" id="nextP" type="button" aria-label="下一段">›</button>
+      </div>
+      <div id="calGrid"></div>
+      <div class="legend">
+        <span><i class="flag"></i>截止</span>
+        <span><i class="edot"></i>活動／考試</span>
+        <span><span class="cap" style="width:28px"><i style="width:60%"></i></span>AI 排的時數</span>
+        <button class="btn sm yellow" id="toToday" type="button">回到今天</button>
+      </div>
+      <div class="aistat" id="planStat"></div>
+    </div>
+    <div class="card detail" id="detail"></div>
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="orn"></span>課表與活動</h2>
+        <button class="btn pink sm" type="button" id="fixOpen">＋ 新增</button>
+      </div>
+      <p class="hint">AI 排任務時會避開這些時間，檢查時也會一起看有沒有撞期。</p>
+      <div class="seg" role="group" aria-label="行程類型" style="margin-top:10px">
+        <button type="button" data-fixtab="class" aria-pressed="true">課表</button>
+        <button type="button" data-fixtab="event" aria-pressed="false">活動與考試</button>
+        <button type="button" data-fixtab="off" aria-pressed="false">不可用日</button>
+      </div>
+      <div id="importRow" style="margin-top:12px">
+        <button class="btn sm purple" type="button" id="ttPick">📷 從圖片匯入課表</button>
+        <input type="file" id="ttFile" accept="image/png,image/jpeg,image/webp" hidden>
+      </div>
+      <ul class="fixlist" id="fixList"></ul>
+    </div>
+  </section>
+
+  <!-- 檢查 -->
+  <section class="page" id="page-checks" aria-labelledby="chkH" hidden>
+    <div class="phero ph-cream">
+      <div class="txt"><h1 class="pt" id="chkH">AI 幫你檢查</h1><p>看看計畫有沒有卡住的地方，<br>每個問題都附上建議</p></div>
+      <span class="pa" data-art="checks"></span>
+    </div>
+    <div class="cats" id="cats" role="group" aria-label="依問題類型篩選"></div>
+    <div class="card">
+      <div class="card-head">
+        <h2><span class="orn"></span><span id="issuesH">全部問題</span></h2>
+        <button class="allbtn" type="button" data-filter="all" id="showAll" hidden>看全部</button>
+      </div>
+      <div class="aistat" id="checkStat"></div>
+      <ul class="issues" id="issues" style="margin-top:12px"></ul>
+    </div>
+  </section>
+
+  <!-- 助理 -->
+  <section class="page chatpage" id="page-chat" aria-labelledby="chatH" hidden>
+    <header class="chathead">
+      <button class="back" type="button" id="chatBack" aria-label="返回上一頁">‹</button>
+      <span class="av" id="chatAv"></span>
+      <div class="who"><h2 id="chatH">花語助理</h2><small>直接說哪天要做什麼，我幫你登記</small></div>
+      <button class="btn sm" type="button" id="resetChat">清除</button>
+    </header>
+    <div class="chat" id="chat" aria-live="polite"></div>
+    <div class="chatfoot">
+      <div class="sugs" id="sugs"></div>
+      <form class="ask" id="askForm">
+        <label class="vh" for="askIn">輸入訊息</label>
+        <input class="inp" id="askIn" maxlength="1000" placeholder="例如：12/5 要交資料庫作業" autocomplete="off">
+        <button class="btn pink" type="submit">送出</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="page" id="page-settings" aria-labelledby="setH" hidden>
+    <div class="phero ph-lilac">
+      <div class="txt"><h1 class="pt" id="setH">設定</h1><p>告訴 AI 你每天有多少時間，<br>它才排得剛剛好</p></div>
+      <span class="pa" data-art="settings"></span>
+    </div>
+    <div class="card">
+      <h2><span class="orn"></span>排程條件</h2>
+      <form class="stack" id="setForm" style="margin-top:14px">
+        <div class="row2">
+          <label class="field">平日可讀書（小時／天）<input type="number" name="weekday_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
+          <label class="field">週末可讀書（小時／天）<input type="number" name="weekend_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
+        </div>
+        <p class="hint" style="margin-top:-6px">指扣掉上課之後，每天還能拿來做任務的時間。</p>
+        <div class="row2">
+          <label class="field">同一任務每天最多<input type="number" name="max_task_hours_per_day" min="0.5" max="16" step="0.5" inputmode="decimal"></label>
+          <label class="field">模擬「今天」<input type="date" name="today"></label>
+        </div>
+        <p class="hint" style="margin-top:-6px">整天不能排任務的日子（旅行、生病）請到「行事曆 › 課表與活動」新增。</p>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn pink" type="submit">套用並請 AI 重新排程</button>
+          <button class="btn sm" type="button" id="realToday">回到真實今天</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card hero">
+      <div id="heroArt" role="img" aria-label="花瓶裡插著幾朵盛開的花"></div>
+      <h3>小日子任務簿 · System 1</h3>
+      <p>期中原型：拆解、排程、檢查都交給 LLM 直接判斷，<br>沒有 MCP 工具，也沒有程式驗證。<br>每次呼叫都記錄在 <code>s1_log.jsonl</code>。</p>
+      <div class="bar">
+        <span class="badge" id="aiBadge"><span class="dot"></span>連線中…</span>
+        <button class="btn sm" id="motionBtn" type="button" aria-pressed="false">減少動態效果：關</button>
+        <button class="btn sm" id="resetData" type="button">重設範例資料</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="分頁">
+  <div class="in" id="tabbar"></div>
+</nav>
+
+<dialog id="addDlg" aria-labelledby="addH">
+  <div class="dlg">
+    <h2 id="addH"><span class="orn"></span>新增任務</h2>
+    <form class="stack" id="addForm">
+      <label class="field">任務名稱<input name="title" required maxlength="60" placeholder="例如：完成期末報告"></label>
+      <div class="kinds" role="radiogroup" aria-label="任務類型" id="kindPick"></div>
+      <div class="row2">
+        <label class="field">截止日<input type="date" name="due" required></label>
+        <label class="field">預估時數<input type="number" name="hours" min="0.5" max="200" step="0.5" value="6" inputmode="decimal"></label>
+      </div>
+      <label class="field">備註（會原封不動放進 prompt）<input name="notes" maxlength="300" placeholder="例如：3000 字、需要訪談兩位受訪者"></label>
+      <label class="check"><input type="checkbox" name="auto" checked>新增後請 AI 幫忙拆解步驟</label>
+      <div class="dlg-foot">
+        <button class="btn" type="button" id="addCancel">取消</button>
+        <button class="btn pink" type="submit">放進任務簿</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="fixDlg" aria-labelledby="fixH">
+  <div class="dlg">
+    <h2 id="fixH"><span class="orn"></span>新增課表或活動</h2>
+    <form class="stack" id="fixForm">
+      <div class="kinds" role="radiogroup" aria-label="行程類型">
+        <label class="k-class"><input type="radio" name="type" value="class" checked><span>　每週課表</span></label>
+        <label class="k-event"><input type="radio" name="type" value="event"><span>　活動</span></label>
+        <label class="k-exam"><input type="radio" name="type" value="exam"><span>　考試</span></label>
+        <label class="k-other"><input type="radio" name="type" value="off"><span>　整天不可用</span></label>
+      </div>
+      <label class="field" id="fxTitle">名稱<input name="title" required maxlength="60" placeholder="例如：資料庫系統"></label>
+      <label class="field" id="fxWeekday">星期<select name="weekday">
+        <option value="1">星期一</option><option value="2">星期二</option><option value="3">星期三</option><option value="4">星期四</option>
+        <option value="5">星期五</option><option value="6">星期六</option><option value="7">星期日</option></select></label>
+      <label class="field" id="fxDate" hidden>日期<input type="date" name="date"></label>
+      <div class="row2" id="fxTimes">
+        <label class="field">開始<input type="time" name="start" required></label>
+        <label class="field">結束<input type="time" name="end" required></label>
+      </div>
+      <div id="fxPrep" hidden>
+        <label class="check"><input type="checkbox" name="prep" checked>同時建立「準備考試」任務</label>
+        <label class="field" style="margin-top:8px">準備時數<input type="number" name="prep_hours" min="0.5" max="200" step="0.5" value="10" inputmode="decimal"></label>
+      </div>
+      <label class="field" id="fxNotes"><span id="fxNotesLabel">備註</span><input name="notes" maxlength="200" placeholder="例如：帶什麼"></label>
+      <div class="dlg-foot">
+        <button class="btn" type="button" id="fixCancel">取消</button>
+        <button class="btn pink" type="submit">加入行事曆</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="ttDlg" aria-labelledby="ttH">
+  <div class="dlg">
+    <h2 id="ttH"><span class="orn"></span>從圖片匯入課表</h2>
+    <img id="ttImg" alt="上傳的課表圖片" class="ttimg">
+    <div id="ttBody"></div>
+    <label class="check" id="ttReplaceRow" hidden><input type="checkbox" id="ttReplace">取代目前的課表（不勾就是加在後面）</label>
+    <div class="dlg-foot">
+      <button class="btn" type="button" id="ttCancel">取消</button>
+      <button class="btn pink" type="button" id="ttApply" disabled>加入課表</button>
+    </div>
+  </div>
+</dialog>
+
+<dialog id="editDlg" aria-labelledby="editH">
+  <form method="dialog" class="dlg" id="editForm">
+    <h2 id="editH">編輯任務</h2>
+    <label class="field">名稱<input name="title" required maxlength="60"></label>
+    <div class="row2">
+      <label class="field">截止日<input type="date" name="due"></label>
+      <label class="field">預估時數<input type="number" name="hours" min="0" max="200" step="0.5" inputmode="decimal"></label>
+    </div>
+    <div class="field">需要先完成（依賴）<div class="deps" id="depList"></div></div>
+    <label class="field">備註<input name="notes" maxlength="300"></label>
+    <label class="check"><input type="checkbox" name="done">已完成</label>
+    <div class="dlg-foot">
+      <button class="btn" value="cancel" formnovalidate>取消</button>
+      <button class="btn pink" value="save">儲存並重新排程</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="breakDlg" aria-labelledby="breakH">
+  <div class="dlg">
+    <h2 id="breakH">拆解任務</h2>
+    <div id="breakBody"></div>
+    <div class="dlg-foot">
+      <button class="btn" type="button" id="breakCancel">取消</button>
+      <button class="btn yellow" type="button" id="breakAddRow">＋ 加一步</button>
+      <button class="btn purple" type="button" id="breakRetry">重新產生</button>
+      <button class="btn pink" type="button" id="breakApply">套用到排程</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const WD = ["日","一","二","三","四","五","六"];
+const KIND_ORDER = ["report","exam","other"];
+const KINDS = {report:"報告", exam:"考試準備", other:"其他"};
+const LS_KEY = "s1_state_v3", LS_OLD = "s1_state_v2";
+
+/* ---------- dates (display only; all planning comes from the LLM) ---------- */
+const D = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y, m-1, d); };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const add = (s, n) => { const d = D(s); d.setDate(d.getDate()+n); return iso(d); };
+const monday = s => add(s, -((D(s).getDay()+6) % 7));
+const firstOfMonth = s => s.slice(0, 8) + "01";
+const addMonths = (s, n) => { const d = D(s); return iso(new Date(d.getFullYear(), d.getMonth() + n, 1)); };
+const isDate = s => /^\d{4}-\d{2}-\d{2}$/.test(s || "");
+const md = s => isDate(s) ? `${+s.slice(5,7)}/${+s.slice(8)}` : (s || "—");
+const diff = (a, b) => Math.round((D(b) - D(a)) / 864e5);
+const fmtH = h => `${+(+h || 0).toFixed(1)}h`;
+const realToday = () => iso(new Date());
+const mins = t => { const [h, m] = String(t || "0:0").split(":").map(Number); return h * 60 + (m || 0); };
+
+/* ---------- state: lives in the browser only (System 1 has no database) ---------- */
+function seed() {
+  const t = realToday(), d = n => add(t, n);
+  const base = {parent: null, depends_on: [], done: false, notes: ""};
+  return {rev: 0, plans: {}, checks: null,
+    settings: {weekday_hours: 3, weekend_hours: 5, max_task_hours_per_day: 3, blocked_dates: [], today: ""},
+    tasks: [
+      {...base, id: "t1", title: "完成期末報告", kind: "report", due: d(24), hours: 12, notes: "3000 字，需要引用 5 篇文獻"},
+      {...base, id: "t2", title: "準備統計學期中考", kind: "exam", due: d(9), hours: 10},
+      {...base, id: "t3", title: "英文簡報練習", kind: "other", due: d(5), hours: 5, depends_on: ["t1"]},
+    ],
+    events: [
+      {id: "e1", title: "統計學期中考", kind: "exam", date: d(9), start: "10:00", end: "12:00", notes: ""},
+      {id: "e2", title: "社團成果展", kind: "event", date: d(12), start: "13:00", end: "17:00", notes: ""},
+      {id: "e3", title: "讀書會", kind: "event", date: d(12), start: "16:00", end: "18:00", notes: ""},
+    ],
+    classes: [
+      {id: "c1", title: "資料庫系統", weekday: 1, start: "10:10", end: "12:00"},
+      {id: "c2", title: "AI 語言模型系統整合", weekday: 3, start: "13:10", end: "16:00"},
+      {id: "c3", title: "統計學", weekday: 4, start: "09:10", end: "12:00"},
+    ]};
+}
+/* v2 kept timed exams/events as tasks; move them to the calendar */
+function migrate(old) {
+  const s = {...old, rev: (old.rev || 0) + 1, plans: {}, checks: null, events: [], classes: []};
+  const timed = new Set();
+  let n = 0;
+  s.tasks = (old.tasks || []).filter(t => {
+    if (!(t.start_time && t.end_time && t.due)) return true;
+    s.events.push({id: `e${++n}`, title: t.title, kind: t.kind === "exam" ? "exam" : "event", date: t.due, start: t.start_time, end: t.end_time, notes: t.notes || ""});
+    if (t.kind === "exam" && +t.hours > 0) return Object.assign(t, {title: `準備${t.title}`, start_time: "", end_time: ""}), true;
+    timed.add(t.id);
+    return false;
+  });
+  s.tasks = s.tasks.filter(t => !timed.has(t.parent)).map(t => ({...t, kind: KINDS[t.kind] ? t.kind : "other",
+    depends_on: (t.depends_on || []).filter(d => !timed.has(d))}));
+  return s;
+}
+let S = null;
+try { S = JSON.parse(localStorage.getItem(LS_KEY)); } catch (e) {}
+if (!S || !Array.isArray(S.tasks)) {
+  try { const old = JSON.parse(localStorage.getItem(LS_OLD)); if (old && Array.isArray(old.tasks)) S = migrate(old); } catch (e) {}
+}
+if (!S || !Array.isArray(S.tasks)) S = seed();
+S.events ||= []; S.classes ||= [];
+const save = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} };
+const today = () => S.settings.today || realToday();
+let AI = false, view = "week", selected = today(), filter = "all", page = null, fixTab = "class";
+try { if (localStorage.getItem("s1_view") === "month") view = "month"; } catch (e) {}
+
+const byId = id => S.tasks.find(t => t.id === id);
+const kidsOf = id => S.tasks.filter(t => t.parent === id);
+const fullName = t => t.parent && byId(t.parent) ? `${byId(t.parent).title} › ${t.title}` : t.title;
+const nextId = (list, p) => p + (Math.max(0, ...list.map(x => +String(x.id).slice(1) || 0)) + 1);
+const newId = () => nextId(S.tasks, "t");
+const fixedOn = day => [
+  ...S.classes.filter(c => (+c.weekday % 7) === D(day).getDay()).map(c => ({...c, type: "class"})),
+  ...S.events.filter(e => e.date === day).map(e => ({...e, type: e.kind === "exam" ? "exam" : "event"})),
+].sort((a, b) => mins(a.start) - mins(b.start));
+
+/* ---------- floral line art (all hand-drawn SVG) ---------- */
+const ROSE = "#F4D9DB", ROSE2 = "#E8BFC4", SAGE = "#DCE6D2", LILAC = "#E9E1F1", CREAM = "#F6E9CF", HEART = "#EBCB8B";
+const svg = (inner, vb="0 0 48 48", cls="") =>
+  `<svg viewBox="${vb}" aria-hidden="true"><g fill="none" stroke="#B08A91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" class="${cls}">${inner}</g></svg>`;
+const flower = (x, y, r, fill = ROSE, cls = "") =>
+  `<g transform="translate(${x} ${y})"><g class="${cls}">${[0,72,144,216,288].map(a =>
+    `<ellipse cy="${-r*.55}" rx="${r*.42}" ry="${r*.6}" transform="rotate(${a})" fill="${fill}"/>`).join("")}<circle r="${r*.26}" fill="${HEART}"/></g></g>`;
+const leaf = (x, y, rot, len = 10) =>
+  `<path d="M0 0q${len/2} ${-len*.36} ${len} 0q${-len/2} ${len*.36} ${-len} 0z" transform="translate(${x} ${y}) rotate(${rot})" fill="${SAGE}"/>`;
+const ICON = {
+  report: () => svg(`<rect x="8" y="7" width="24" height="32" rx="4" fill="${SAGE}"/><path d="M13 16h14M13 22h14M13 28h9"/><path d="M36 43q-1-9 3-16"/>${leaf(37,36,-60,8)}${flower(40,24,6.5,ROSE)}`),
+  exam: () => svg(`<path d="M24 15q-8-5-17-3v25q9-2 17 3q8-5 17-3V12q-9-2-17 3z" fill="${LILAC}"/><path d="M24 15v25M11 19q5-1 9 1M11 25q5-1 9 1M28 20q4-2 9-1"/>${flower(33,28,6,ROSE)}`),
+  other: () => svg(`<path d="M24 30q-2 7 0 13"/>${leaf(24,38,-150,10)}${leaf(24,36,-30,9)}${flower(24,19,15,CREAM)}`),
+};
+const ORN = () => svg(`<path d="M8 42q8-8 15-25"/>${leaf(12,34,-40,9)}${leaf(17,25,-140,8)}${flower(26,15,11,ROSE)}`);
+const LOGO = () => svg(`<path d="M24 44q-2-10 0-18"/>${leaf(24,38,-150,10)}${leaf(24,35,-30,9)}${flower(24,18,14,ROSE,"sway")}`);
+const AVATAR = () => svg(`<circle cx="24" cy="24" r="21" fill="#FBF1EE"/>${flower(24,24,15,ROSE)}`);
+const EMPTY = () => svg(`<path d="M40 66q-9-12-2-26h20q7 14-2 26z" fill="${CREAM}"/><path d="M48 40q-1-12 7-22"/>${leaf(51,30,-50,10)}${flower(56,17,12,ROSE,"sway")}<ellipse class="fall" cx="70" cy="30" rx="2.2" ry="3.6" fill="${ROSE}"/>`, "0 0 96 72");
+const BLOOM = () => svg(`<path d="M48 66l-12-28M48 66V30M48 66l12-28"/>${leaf(40,52,-115,11)}${leaf(56,52,-65,11)}${flower(34,34,14,ROSE,"sway")}${flower(62,34,14,LILAC,"sway b")}${flower(48,24,16,ROSE2,"sway c")}<path d="M42 58q6 4 12 0M45 60l-4 8M51 60l4 8" stroke="#D9A7AE"/><circle class="glint" cx="20" cy="18" r="1.6" fill="${HEART}" stroke="none"/><circle class="glint b" cx="78" cy="20" r="1.6" fill="${HEART}" stroke="none"/>`, "0 0 96 72");
+const BUD = () => svg(`<path d="M48 68V44"/>${leaf(48,58,-150,12)}${leaf(48,54,-30,11)}<g class="sway"><path d="M48 44q-11-9 0-26q11 17 0 26z" fill="${ROSE}"/><path d="M48 44q-5-8 0-18"/></g><circle class="glint" cx="30" cy="22" r="1.8" fill="${HEART}" stroke="none"/><circle class="glint b" cx="68" cy="16" r="1.6" fill="${ROSE2}" stroke="none"/><circle class="glint" cx="64" cy="40" r="1.3" fill="${LILAC}" stroke="none"/>`, "0 0 96 72");
+const HERO = () => {
+  const stems = [[130,72,ROSE,14,""],[180,46,ROSE2,16,"b"],[232,74,LILAC,14,"c"],[150,104,CREAM,10,"b"],[212,108,ROSE,10,""],[104,116,LILAC,8,"c"],[258,114,CREAM,8,""]];
+  return svg(`<path d="M30 196h300" stroke-dasharray="2 7"/>
+    ${stems.map(([x, y]) => `<path d="M180 140Q${(180+x)/2 + (x < 180 ? 8 : -8)} ${(140+y)/2 + 10} ${x} ${y}"/>`).join("")}
+    ${leaf(160,110,-140,16)}${leaf(198,112,-40,16)}${leaf(170,86,-120,14)}${leaf(192,84,-60,14)}${leaf(132,120,-160,12)}${leaf(232,122,-20,12)}
+    ${stems.map(([x, y, f, r, c]) => flower(x, y, r * 1.9, f, `sway ${c}`)).join("")}
+    <path d="M156 196q-20-28-4-58h56q16 30-4 58z" fill="${CREAM}"/><path d="M152 138q28 9 56 0"/><path d="M164 168q16 6 32 0" stroke="#D9A7AE"/>
+    <ellipse class="fall" cx="72" cy="50" rx="3" ry="5" fill="${ROSE}"/><ellipse class="fall b" cx="290" cy="40" rx="3" ry="5" fill="${LILAC}"/>
+    <ellipse class="fall c" cx="300" cy="120" rx="2.6" ry="4.4" fill="${ROSE2}"/><ellipse class="fall b" cx="50" cy="130" rx="2.6" ry="4.4" fill="${CREAM}"/>`, "0 0 360 200");
+};
+const rawBlock = raw => raw ? `<details><summary>AI 原始回覆</summary><pre class="raw">${esc(raw)}</pre></details>` : "";
+/* banner art (120×100), quick-tile icons and check-category icons */
+const stem = (x1, y1, x2, y2) => `<path d="M${x1} ${y1}Q${(x1 + x2) / 2 + 6} ${(y1 + y2) / 2} ${x2} ${y2}"/>`;
+const ART = {
+  tasks: () => svg(`<rect x="22" y="16" width="54" height="70" rx="9" fill="#fff"/><path d="M33 33h32M33 45h32M33 57h22M33 69h14"/>
+    <path d="M22 26h-6M22 42h-6M22 58h-6M22 74h-6"/>${stem(84, 92, 92, 38)}${stem(84, 92, 104, 64)}${leaf(88, 74, -70, 12)}
+    ${flower(92, 34, 15, ROSE, "sway")}${flower(104, 62, 10, LILAC, "sway b")}<ellipse class="fall" cx="70" cy="12" rx="2.6" ry="4.2" fill="${ROSE2}"/>`, "0 0 120 100"),
+  cal: () => svg(`<rect x="16" y="22" width="64" height="60" rx="9" fill="#fff"/><path d="M16 38v-7a9 9 0 0 1 9-9h46a9 9 0 0 1 9 9v7z" fill="${ROSE}"/>
+    <path d="M32 16v12M64 16v12"/>${[0, 1, 2, 3].map(r => [0, 1, 2, 3].map(c => `<circle cx="${28 + c * 13}" cy="${48 + r * 9}" r="2" fill="${r === 1 && c === 2 ? "#D9A7AE" : "#E3D4CF"}" stroke="none"/>`).join("")).join("")}
+    ${stem(92, 94, 96, 46)}${leaf(93, 72, -60, 12)}${flower(96, 42, 13, CREAM, "sway")}${flower(106, 72, 9, ROSE, "sway b")}`, "0 0 120 100"),
+  checks: () => svg(`<circle cx="50" cy="46" r="27" fill="#fff"/><path d="M70 66l20 20" stroke-width="6"/>${flower(50, 46, 20, SAGE, "sway")}
+    <circle class="glint" cx="90" cy="22" r="2.4" fill="${HEART}" stroke="none"/><circle class="glint b" cx="18" cy="78" r="2" fill="${ROSE2}" stroke="none"/>
+    <path class="glint b" d="M98 46l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="${CREAM}"/>`, "0 0 120 100"),
+  settings: () => svg(`${stem(60, 62, 44, 30)}${stem(60, 62, 72, 24)}${stem(60, 62, 62, 44)}${leaf(54, 50, -150, 12)}${leaf(66, 52, -30, 12)}
+    ${flower(44, 28, 14, LILAC, "sway")}${flower(74, 22, 16, ROSE, "sway b")}${flower(62, 42, 10, CREAM, "sway c")}
+    <path d="M38 84l-6-24h56l-6 24z" fill="${CREAM}"/><path d="M32 60h56"/>`, "0 0 120 100"),
+  "c-deadline": () => svg(`<circle cx="24" cy="25" r="16" fill="#fff"/><path d="M24 15v10l7 4"/><path d="M14 8l-5 5M34 8l5 5"/>`),
+  "c-dependency": () => svg(`<circle cx="12" cy="24" r="7" fill="#fff"/><circle cx="36" cy="24" r="7" fill="#fff"/><path d="M19 24h10M26 20l4 4-4 4"/>`),
+  "c-conflict": () => svg(`<rect x="6" y="10" width="22" height="18" rx="4" fill="#fff"/><rect x="20" y="20" width="22" height="18" rx="4" fill="#fff" fill-opacity=".85"/>`),
+};
+
+/* ---------- pages & bottom tab bar ---------- */
+const PAGES = [
+  ["tasks", "任務", `<rect x="10" y="7" width="26" height="34" rx="5" fill="#FBF3F0"/><path d="M16 17h14M16 24h14M16 31h8"/>${flower(36,36,10,ROSE)}`],
+  ["cal", "行事曆", `<rect x="7" y="11" width="34" height="29" rx="5" fill="#FBF3F0"/><path d="M7 19h34M16 7v7M32 7v7"/>${flower(24,30,11,ROSE)}`],
+  ["checks", "檢查", `<circle cx="21" cy="21" r="13" fill="#FBF3F0"/><path d="M31 31l9 9"/>${flower(21,21,11,SAGE)}`],
+  ["chat", "助理", `<path d="M8 13a5 5 0 0 1 5-5h22a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H21l-8 7v-7a5 5 0 0 1-5-5z" fill="#FBF3F0"/>${flower(24,20,11,ROSE)}`],
+  ["settings", "設定", `<path d="M9 14h30M9 24h30M9 34h30"/>${flower(18,14,8,ROSE)}${flower(31,24,8,SAGE)}${flower(21,34,8,LILAC)}`],
+];
+$("#tabbar").innerHTML = PAGES.map(([k, l, ic]) =>
+  `<a class="tab" href="#${k}" data-tab="${k}">${svg(ic)}<span>${l}</span>${k === "checks" ? `<span class="nb" id="nbChecks" hidden></span>` : ""}</a>`).join("");
+function show(p) {
+  if (p === "week") p = "cal";
+  if (!PAGES.some(([k]) => k === p)) p = "tasks";
+  if (p === page) return;
+  if (page && page !== "chat") prevPage = page;
+  page = p;
+  document.body.classList.toggle("chat-mode", p === "chat");
+  document.querySelectorAll(".page").forEach(s => {
+    const on = s.id === `page-${p}`;
+    s.hidden = !on;
+    if (on) { s.classList.remove("in"); void s.offsetWidth; s.classList.add("in"); }
+  });
+  document.querySelectorAll(".tab").forEach(t => t.dataset.tab === p ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
+  window.scrollTo(0, 0);
+  if (p === "cal") { renderCal(true); loadRange(); }
+  if (p === "chat") {
+    $("#chat").scrollTop = $("#chat").scrollHeight;
+    if (matchMedia("(pointer: fine)").matches) $("#askIn").focus({preventScroll: true});  // don't pop the phone keyboard
+  }
+}
+addEventListener("hashchange", () => show(location.hash.slice(1)));
+/* the chat is a full-screen page: ‹ (or Esc) goes back to wherever it was opened from */
+let prevPage = null;
+function leaveChat() {
+  if (prevPage && history.length > 1) history.back();
+  else location.hash = "tasks";
+}
+$("#chatBack").onclick = leaveChat;
+addEventListener("keydown", e => { if (e.key === "Escape" && page === "chat" && !document.querySelector("dialog[open]")) leaveChat(); });
+
+/* ---------- LLM calls: every planning result comes from here, used as-is ---------- */
+async function api(path, extra = {}) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({tasks: S.tasks, events: S.events, classes: S.classes, settings: S.settings, today: today(), ...extra})});
+  return r.json();
+}
+const inflight = new Set();
+function setBusy(key, on) {
+  on ? inflight.add(key) : inflight.delete(key);
+  renderHeader();
+}
+const planBusy = ws => inflight.has(`plan:${ws}:${S.rev}`);
+async function loadPlan(ws, force = false) {
+  const p = S.plans[ws], key = `plan:${ws}:${S.rev}`;
+  if ((!force && p && p.rev === S.rev && !p.error) || inflight.has(key)) return;
+  const rev = S.rev;
+  setBusy(key, true);
+  renderCal(false);
+  try {
+    const r = await api("/api/plan", {week_start: ws});
+    S.plans[ws] = r.ok ? {rev, days: Array.isArray(r.data.days) ? r.data.days : [], summary: r.data.summary || "", latency: r.latency_s, raw: r.raw}
+                       : {rev, error: r.error, raw: r.raw};
+  } catch (e) { S.plans[ws] = {rev, error: "連線失敗，請確認 s1_web.py 正在執行"}; }
+  finally { setBusy(key, false); save(); renderCal(false); }
+}
+async function runCheck(force = false) {
+  const c = S.checks, key = `check:${S.rev}`;
+  if ((!force && c && c.rev === S.rev && !c.error) || inflight.has(key)) return;
+  const rev = S.rev;
+  setBusy(key, true);
+  renderChecks();
+  try {
+    const r = await api("/api/check");
+    S.checks = r.ok ? {rev, issues: Array.isArray(r.data.issues) ? r.data.issues : [], latency: r.latency_s, raw: r.raw}
+                    : {rev, error: r.error, raw: r.raw};
+  } catch (e) { S.checks = {rev, error: "連線失敗，請確認 s1_web.py 正在執行"}; }
+  finally { setBusy(key, false); save(); renderChecks(); renderHeader(); }
+}
+/* the weeks shown right now: one in week view, 5–6 in month view */
+function rangeWeeks() {
+  if (view === "week") return [monday(selected)];
+  const first = firstOfMonth(selected), last = add(addMonths(first, 1), -1), out = [];
+  for (let ws = monday(first); ws <= last; ws = add(ws, 7)) out.push(ws);
+  return out;
+}
+function loadRange(force = false) { if (AI) rangeWeeks().forEach(ws => loadPlan(ws, force)); }
+function recompute() { loadRange(); if (AI) loadPlan(monday(today())); runCheck(); }  // today's week feeds the "today" card
+/* any change to tasks, schedule or settings makes every AI result stale, then asks the AI again */
+function changed(msg) {
+  S.rev++;
+  save(); render();
+  if (msg) toast(msg);
+  if (AI) recompute();
+}
+
+/* ---------- render ---------- */
+function render() { renderHeader(); renderSettings(); renderTasks(); renderCal(false); renderFixed(); renderChecks(); }
+function renderHeader() {
+  $("#todayBadge").innerHTML = inflight.size ? `<span class="typing"><span></span><span></span><span></span></span>AI 排程中`
+    : `今天 ${md(today())}${S.settings.today ? "（模擬）" : ""}`;
+  const errs = S.checks?.issues?.filter(i => i?.level === "error").length || 0;
+  $("#nbChecks").hidden = !errs;
+  $("#nbChecks").textContent = errs;
+  const issues = S.checks && !S.checks.error ? issuesOf().filter(i => i.level !== "info") : [];
+  $("#taskNotice").hidden = !issues.length;
+  $("#taskNotice").innerHTML = `<span class="qi" aria-hidden="true">✿</span><span>AI 發現 <b>${issues.length} 件事</b>要注意${errs ? `，其中 ${errs} 件比較嚴重` : ""}</span><span class="go" aria-hidden="true">›</span>`;
+}
+function renderSettings() {
+  const f = $("#setForm"), s = S.settings;
+  if (!f.contains(document.activeElement)) {
+    f.weekday_hours.value = s.weekday_hours; f.weekend_hours.value = s.weekend_hours;
+    f.max_task_hours_per_day.value = s.max_task_hours_per_day; f.today.value = s.today || "";
+  }
+}
+function renderTasks() {
+  const tops = S.tasks.filter(t => !t.parent).sort((a, b) =>
+    (a.done - b.done) || String(a.due || "9999").localeCompare(String(b.due || "9999")));
+  if (!tops.length) {
+    $("#taskList").innerHTML = `<li class="empty">${EMPTY()}這裡還很安靜，從「＋ 新增」種下第一件事吧。</li>`;
+    return;
+  }
+  $("#taskList").innerHTML = tops.map(t => {
+    const kids = kidsOf(t.id);
+    const left = isDate(t.due) ? diff(today(), t.due) : null;
+    const leftTxt = left === null ? "" : left < 0 ? `逾期 ${-left} 天` : left === 0 ? "今天" : `剩 ${left} 天`;
+    const subs = kids.length ? `<ol class="subs">${kids.map(k => `
+      <li class="${k.done ? "done" : ""}">
+        <input type="checkbox" ${k.done ? "checked" : ""} data-done="${k.id}" aria-label="完成 ${esc(k.title)}">
+        <span class="t">${esc(k.title)}</span>
+        <small>${fmtH(k.hours)} · 截止 ${md(k.due)}</small>
+        <button class="btn icon sm" data-edit="${k.id}" aria-label="編輯 ${esc(k.title)}">✎</button>
+        <button class="btn icon sm" data-del="${k.id}" aria-label="刪除 ${esc(k.title)}">×</button>
+      </li>`).join("")}</ol>` : "";
+    const deps = (t.depends_on || []).map(byId).filter(Boolean).map(d => `先完成「${esc(d.title)}」`).join("、");
+    return `<li class="task k-${t.kind} ${t.done ? "done" : ""}" id="task-${t.id}">
+      <div class="head">
+        <span class="ico">${(ICON[t.kind] || ICON.other)()}</span>
+        <div class="main">
+          <div class="title"><input type="checkbox" ${t.done ? "checked" : ""} data-done="${t.id}" aria-label="完成 ${esc(t.title)}"><span>${esc(t.title)}</span></div>
+          <div class="meta"><span class="chip k">${KINDS[t.kind] || "其他"}</span>
+            <span>截止 ${md(t.due)}${leftTxt ? `（${leftTxt}）` : ""}</span>
+            <span>${fmtH(t.hours)}</span>
+            ${deps ? `<span>${deps}</span>` : ""}</div>
+        </div>
+      </div>
+      <div class="acts">
+        ${t.done ? "" : `<button class="btn sm yellow" data-break="${t.id}">✿ ${kids.length ? "重新拆解" : "AI 拆解"}</button>`}
+        <button class="btn sm" data-edit="${t.id}">編輯</button>
+        <button class="btn sm" data-del="${t.id}">刪除</button>
+      </div>${subs}</li>`;
+  }).join("");
+}
+
+function aiStat(el, state, what) {
+  el.className = "aistat";
+  const {loading, missing, stale, errors, latency} = state;
+  if (loading) { el.innerHTML = `<span><span class="typing"><span></span><span></span><span></span></span> AI 正在${what}…</span>`; return; }
+  if (!AI) { el.innerHTML = "<span>尚未設定 AI 金鑰</span>"; return; }
+  if (missing) { el.innerHTML = ""; return; }
+  if (stale) { el.classList.add("stale"); el.innerHTML = `<span>任務或行程已變更，結果可能過期</span><button class="btn sm" type="button" data-redo="${what}">重新${what}</button>`; return; }
+  el.innerHTML = errors ? `<span>AI ${what}失敗${errors > 1 ? `（${errors} 週）` : ""}</span><button class="btn sm" type="button" data-redo="${what}">再試一次</button>`
+    : `<span>由 AI 判斷 · ${latency} 秒（未經程式驗證）</span><button class="btn sm" type="button" data-redo="${what}">重新${what}</button>`;
+}
+const dayOf = day => (S.plans[monday(day)]?.days || []).find(x => x && x.date === day);
+function dayInfo(day) {
+  const dd = dayOf(day), items = Array.isArray(dd?.items) ? dd.items : [];
+  const used = items.reduce((s, a) => s + (+a?.hours || 0), 0), free = dd ? +dd.free_hours || 0 : null;
+  return {dd, items, used, free, pct: free ? Math.min(100, used / free * 100) : 0,
+    dues: S.tasks.filter(t => t.due === day && !t.done && !t.parent), events: S.events.filter(e => e.date === day),
+    blocked: (S.settings.blocked_dates || []).includes(day)};
+}
+function renderCal(anim = true) {
+  const td = today(), weeks = rangeWeeks();
+  document.querySelectorAll("[data-view]").forEach(b => b.setAttribute("aria-pressed", b.dataset.view === view));
+  const loading = weeks.some(planBusy);
+  $("#calGrid").classList.toggle("grid-loading", loading && weeks.every(ws => !S.plans[ws]));
+  const cell = (day, extra) => {
+    const x = dayInfo(day), wd = D(day).getDay();
+    return {x, cls: [wd === 0 || wd === 6 ? "weekend" : "", day === td ? "today" : "", day === selected ? "sel" : "",
+      x.blocked ? "blocked" : "", day < td ? "past" : "", anim ? "bounce" : "", extra].join(" "),
+      marks: `${x.dues.length ? `<i class="flag"></i>` : ""}${x.events.length ? `<i class="edot"></i>` : ""}`,
+      bar: x.blocked ? "" : `<span class="cap ${x.free !== null && x.used > x.free ? "full" : ""}"><i style="width:${x.pct}%"></i></span>`,
+      label: `${day} 星期${WD[wd]}，AI 排了 ${+x.used.toFixed(1)} 小時${x.dues.length ? `，${x.dues.length} 個截止` : ""}${x.events.length ? `，${x.events.length} 個活動` : ""}`};
+  };
+  if (view === "week") {
+    const ws = weeks[0], end = add(ws, 6);
+    $("#calLabel").textContent = `${md(ws)} – ${md(end)}`;
+    let html = "";
+    for (let i = 0; i < 7; i++) {
+      const day = add(ws, i), c = cell(day, "day");
+      html += `<button type="button" class="${c.cls}" style="--i:${i}" data-day="${day}" aria-pressed="${day === selected}" aria-label="${c.label}">
+        <span class="wd">${day === td ? "今天" : WD[D(day).getDay()]}</span><b class="dn">${D(day).getDate()}</b>
+        ${c.x.blocked ? `<span class="x">休</span>` : c.bar}<span class="marks">${c.marks}${c.x.items.length || ""}</span></button>`;
+    }
+    $("#calGrid").innerHTML = `<div class="week">${html}</div>`;
+  } else {
+    const first = firstOfMonth(selected), month = first.slice(0, 7);
+    $("#calLabel").textContent = `${D(first).getFullYear()} 年 ${D(first).getMonth() + 1} 月`;
+    let html = ["一","二","三","四","五","六","日"].map(w => `<span class="mhead">${w}</span>`).join("");
+    weeks.forEach((ws, wi) => {
+      for (let i = 0; i < 7; i++) {
+        const day = add(ws, i), c = cell(day, `mday ${day.slice(0, 7) !== month ? "out" : ""}`);
+        html += `<button type="button" class="${c.cls}" style="--i:${wi}" data-day="${day}" aria-pressed="${day === selected}" aria-label="${c.label}">
+          <span class="mn">${D(day).getDate()}</span>${c.bar}<span class="marks">${c.marks}</span></button>`;
+      }
+    });
+    $("#calGrid").innerHTML = `<div class="month">${html}</div>`;
+  }
+  const plans = weeks.map(ws => S.plans[ws]).filter(Boolean);
+  aiStat($("#planStat"), {loading, missing: !plans.length, stale: plans.some(p => p.rev !== S.rev),
+    errors: plans.filter(p => p.error).length, latency: plans.map(p => p.latency).filter(Boolean).join(" / ")}, "排程");
+  renderDetail(false);
+  renderToday();
+}
+function renderDetail(anim = true) {
+  const ws = monday(selected), p = S.plans[ws], x = dayInfo(selected), fixed = fixedOn(selected);
+  const FX = {class: "課", event: "活動", exam: "考試"};
+  const fixedList = fixed.map(f => `<li class="ag fixed k-${f.type}"><span class="tm">${esc(f.start)}–${esc(f.end)}</span>${esc(f.title)} <small>· ${FX[f.type]}</small></li>`);
+  const dueList = x.dues.map(t => `<li class="ag due"><span class="tm">截止</span>${esc(t.title)}</li>`);
+  const work = x.items.map(a => {
+    const t = byId(a?.task_id);
+    return `<li class="ag k-${t?.kind || "other"}"><span class="tm">${fmtH(a?.hours)}</span>${esc(a?.title || (t ? fullName(t) : a?.task_id))}</li>`;
+  });
+  let aiPart;
+  if (p?.error) aiPart = `<p class="soft" style="font-size:.85rem">AI 排程失敗：${esc(p.error)}</p>${rawBlock(p.raw)}`;
+  else if (!p) aiPart = `<p class="soft" style="font-size:.85rem">${planBusy(ws) ? "AI 正在排這一週…" : "這一週還沒請 AI 排程"}</p>`;
+  else aiPart = work.length ? `<ul class="agenda">${work.join("")}</ul>` : `<p class="soft" style="font-size:.85rem">AI 沒有安排工作</p>`;
+  const sub = x.dd ? `AI：已排 ${+x.used.toFixed(1)} / 可用 ${esc(x.dd.free_hours)} 小時${x.dd.weekday ? ` · AI 標示星期${esc(x.dd.weekday)}` : ""}`
+    : x.blocked ? "不可用日" : "";
+  const busyDay = fixedList.length || dueList.length || work.length;
+  $("#detail").innerHTML = `<div class="${anim ? "bounce" : ""}">
+    <div class="dhd">${busyDay ? BLOOM() : EMPTY()}
+      <div style="flex:1;min-width:0"><b>${md(selected)}（星期${WD[D(selected).getDay()]}）</b><br><small>${sub}</small>
+        ${x.dd ? `<span class="cap ${x.used > x.free ? "full" : ""}"><i style="width:${x.pct}%"></i></span>` : ""}</div></div>
+    ${fixedList.length || dueList.length ? `<div class="agh">固定行程與截止</div><ul class="agenda">${fixedList.join("")}${dueList.join("")}</ul>` : ""}
+    <div class="agh">AI 安排的工作</div>${aiPart}
+    ${p?.summary ? `<p class="soft" style="font-size:.85rem;margin:12px 0 0">✿ ${esc(p.summary)}</p>` : ""}
+    ${p && !p.error ? rawBlock(p.raw) : ""}</div>`;
+}
+function renderToday() {
+  const td = today(), x = dayInfo(td), p = S.plans[monday(td)], FX = {class: "課", event: "活動", exam: "考試"};
+  const fixed = fixedOn(td).map(f => `<li class="ag fixed k-${f.type}"><span class="tm">${esc(f.start)}–${esc(f.end)}</span>${esc(f.title)} <small>· ${FX[f.type]}</small></li>`);
+  const work = x.items.map(a => {
+    const t = byId(a?.task_id);
+    return `<li class="ag k-${t?.kind || "other"}"><span class="tm">${fmtH(a?.hours)}</span>${esc(a?.title || (t ? fullName(t) : a?.task_id))}</li>`;
+  });
+  const status = planBusy(monday(td)) && !p ? "AI 正在安排今天…" : x.blocked ? "今天設為整天不可用，好好休息。"
+    : p?.error ? "AI 今天的排程失敗了，可以到行事曆重試。" : !p ? (AI ? "" : "尚未設定 AI 金鑰") : "今天沒有課，AI 也沒有排工作。";
+  const next = S.tasks.filter(t => !t.parent && !t.done && isDate(t.due) && t.due >= td).sort((a, b) => a.due.localeCompare(b.due))[0];
+  const left = next ? diff(td, next.due) : 0;
+  $("#todayCard").innerHTML = `<div class="card-head"><h2><span class="orn">${ORN()}</span>今天 ${md(td)}（星期${WD[D(td).getDay()]}）</h2>
+      <a class="allbtn" href="#cal" data-todaycal>看行事曆 ›</a></div>
+    ${fixed.length || work.length ? `<ul class="agenda">${fixed.join("")}${work.join("")}</ul>` : `<p class="none">${status}</p>`}
+    ${next ? `<p class="next">✿ 最近的截止：<b>${esc(next.title)}</b>　${md(next.due)}（${left === 0 ? "今天" : `剩 ${left} 天`}）</p>` : ""}`;
+}
+function renderFixed() {
+  document.querySelectorAll("[data-fixtab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.fixtab === fixTab));
+  const td = today();
+  $("#importRow").hidden = fixTab !== "class";
+  let html;
+  if (fixTab === "class") {
+    const list = [...S.classes].sort((a, b) => (+a.weekday - +b.weekday) || (mins(a.start) - mins(b.start)));
+    html = list.length ? list.map(c => `<li class="ag fixed k-class"><span class="tm">週${"一二三四五六日"[(+c.weekday - 1) % 7] || "?"} ${esc(c.start)}–${esc(c.end)}</span>${esc(c.title)}${c.place ? ` <small>· ${esc(c.place)}</small>` : ""}
+        <button class="btn icon sm x" type="button" data-unfix="${esc(c.id)}" aria-label="刪除 ${esc(c.title)}">×</button></li>`).join("")
+      : `<li class="empty">還沒有課表，按「＋ 新增」或從圖片匯入</li>`;
+  } else if (fixTab === "off") {
+    const list = [...(S.settings.blocked_dates || [])].sort();
+    html = list.length ? list.map(d => `<li class="ag fixed k-other ${d < td ? "past" : ""}"><span class="tm">${md(d)}（${isDate(d) ? WD[D(d).getDay()] : "?"}）</span>整天不可用
+        <button class="btn icon sm x" type="button" data-unblock="${esc(d)}" aria-label="移除 ${esc(d)}">×</button></li>`).join("")
+      : `<li class="empty">沒有，每一天都可以安排</li>`;
+  } else {
+    const list = [...S.events].sort((a, b) => String(a.date).localeCompare(String(b.date)) || (mins(a.start) - mins(b.start)));
+    html = list.length ? list.map(e => `<li class="ag fixed k-${e.kind === "exam" ? "exam" : "event"} ${e.date < td ? "past" : ""}">
+        <span class="tm">${md(e.date)} ${esc(e.start)}–${esc(e.end)}</span>${esc(e.title)}${e.kind === "exam" ? " <small>· 考試</small>" : ""}
+        <button class="btn icon sm x" type="button" data-unfix="${esc(e.id)}" aria-label="刪除 ${esc(e.title)}">×</button></li>`).join("")
+      : `<li class="empty">還沒有活動或考試</li>`;
+  }
+  $("#fixList").innerHTML = html;
+}
+function selectDay(day, el) {
+  selected = day;
+  document.querySelectorAll("[data-day]").forEach(x => {
+    x.classList.toggle("sel", x.dataset.day === day);
+    x.setAttribute("aria-pressed", x.dataset.day === day);
+  });
+  el.classList.remove("bounce", "pop"); void el.offsetWidth; el.classList.add("pop");
+  renderDetail(true);
+  loadPlan(monday(day));
+}
+function moveCal(step) {
+  selected = view === "week" ? add(selected, 7 * step) : addMonths(selected, step);
+  renderCal(true);
+  loadRange();
+}
+
+/* the three things the check looks for, in plain words */
+const CATS = [
+  {k: "deadline", name: "截止日", desc: "會不會來不及", q: "#F7E1E3", qd: "var(--rose-d)"},
+  {k: "dependency", name: "先後順序", desc: "該先做的有先做嗎", q: "#ECE5F3", qd: "var(--lilac-d)"},
+  {k: "conflict", name: "撞期", desc: "時間有沒有重疊", q: "#F6ECD8", qd: "var(--cream-d)"},
+];
+const issuesOf = () => (S.checks?.issues || []).filter(i => i && typeof i === "object");
+function renderChecks() {
+  const c = S.checks, loading = inflight.has(`check:${S.rev}`), ready = c && !c.error;
+  aiStat($("#checkStat"), {loading, missing: !c, stale: c && c.rev !== S.rev, errors: c?.error ? 1 : 0, latency: c?.latency}, "檢查");
+  const all = ready ? issuesOf() : [];
+  $("#cats").innerHTML = CATS.map(x => `<button class="cat" type="button" data-filter="${x.k}" aria-pressed="${filter === x.k}" style="--q:${x.q};--qd:${x.qd}">
+      <span class="qi">${ART["c-" + x.k]()}</span><b>${ready ? all.filter(i => i.category === x.k).length : "–"}</b>
+      <span class="nm">${x.name}</span><small>${x.desc}</small></button>`).join("");
+  const cat = CATS.find(x => x.k === filter);
+  $("#issuesH").textContent = cat ? `${cat.name}的問題` : "全部問題";
+  $("#showAll").hidden = !cat;
+  if (!ready) {
+    $("#issues").innerHTML = c?.error ? `<li><p>${esc(c.error)}</p>${rawBlock(c.raw)}</li>`
+      : `<li class="thinking">${BUD()}<div>${loading ? "AI 正在檢查你的計畫" : AI ? "還沒有檢查結果" : "尚未設定 AI 金鑰"}</div></li>`;
+    return;
+  }
+  const order = {error: 0, warn: 1, info: 2}, MARK = {error: "✕", warn: "!", info: "i"};
+  const list = all.filter(i => !cat || i.category === filter).sort((a, b) => (order[a.level] ?? 3) - (order[b.level] ?? 3));
+  const name = k => CATS.find(x => x.k === k)?.name || esc(k);
+  $("#issues").innerHTML = (list.length ? list.map(i => `<li class="issue lv-${esc(i.level)}" data-goto="${esc(i.task_id || "")}" tabindex="0">
+      <span class="lv">${MARK[i.level] || "?"}</span><div>${esc(i.message)}
+        ${i.suggestion ? `<span class="sg">${esc(i.suggestion)}</span>` : ""}
+        <small>${name(i.category)}${i.task_id ? " · 點此前往" : ""}</small></div></li>`).join("")
+    : `<li class="empty">${BLOOM()}${cat ? `「${cat.name}」沒有問題。` : "AI 說一切安好，沒有需要留意的地方。"}</li>`) + `<li>${rawBlock(c.raw)}</li>`;
+}
+
+/* ---------- breakdown dialog ---------- */
+let draft = null;
+async function openBreakdown(taskId) {
+  const t = byId(taskId);
+  draft = {taskId, rows: [], kind: t.kind};
+  $("#breakH").textContent = `拆解「${t.title}」`;
+  $("#breakBody").innerHTML = `<div class="thinking">${BUD()}<div>AI 正在細細思考步驟<span class="typing"><span></span><span></span><span></span></span></div></div>`;
+  setBreakBtns(true);
+  if (!$("#breakDlg").open) $("#breakDlg").showModal();
+  try {
+    const r = await api("/api/breakdown", {task_id: taskId});
+    const steps = r.ok && Array.isArray(r.data.steps) ? r.data.steps.filter(s => s && typeof s === "object") : null;
+    if (!steps?.length) { $("#breakBody").innerHTML = `<p>拆解失敗：${esc(r.error || "AI 沒有給出步驟")}</p>${rawBlock(r.raw)}`; return; }
+    draft.rows = steps.map(s => ({title: String(s.title ?? ""), hours: +s.hours || 1, due: String(s.due ?? ""),
+      depends_on: Array.isArray(s.depends_on) ? s.depends_on.map(Number).filter(Number.isInteger) : []}));
+    draft.raw = r.raw; draft.latency = r.latency_s;
+    drawDraft();
+  } catch (e) {
+    $("#breakBody").innerHTML = `<p>連線失敗，請確認 s1_web.py 正在執行。</p>`;
+  } finally { setBreakBtns(false); }
+}
+function setBreakBtns(dis) { ["#breakAddRow","#breakRetry","#breakApply"].forEach(s => $(s).disabled = dis); }
+function drawDraft() {
+  const total = draft.rows.reduce((s, r) => s + (+r.hours || 0), 0);
+  $("#breakBody").innerHTML = `<p style="margin:0;font-size:.9rem"><span class="chip lv-info">AI 建議 · ${draft.latency ?? "?"} 秒</span> 共 ${draft.rows.length} 步、${+total.toFixed(1)} 小時；日期與時數都是 AI 自己給的，可以修改。</p>
+    <div class="steps k-${draft.kind}">${draft.rows.map((r, i) => `
+      <div class="step">
+        <span class="n">${i + 1}</span>
+        <input class="inp" value="${esc(r.title)}" data-f="title" data-i="${i}" aria-label="第 ${i+1} 步名稱">
+        <input class="inp" type="number" min="0.5" max="100" step="0.5" value="${r.hours}" data-f="hours" data-i="${i}" aria-label="第 ${i+1} 步時數" inputmode="decimal">
+        <button class="btn icon sm" type="button" data-rm="${i}" aria-label="刪除第 ${i+1} 步">×</button>
+        <input class="inp due-in" type="date" value="${isDate(r.due) ? r.due : ""}" data-f="due" data-i="${i}" aria-label="第 ${i+1} 步截止日">
+        ${r.depends_on.length ? `<span class="dep">接在第 ${r.depends_on.map(d => d + 1).join("、")} 步之後</span>` : ""}
+      </div>`).join("")}</div>${rawBlock(draft.raw)}`;
+}
+function applyBreakdown() {
+  const rows = draft.rows.filter(r => r.title.trim());
+  if (!rows.length) return toast("至少要有一個步驟", true);
+  const parent = byId(draft.taskId), old = new Set(kidsOf(parent.id).map(k => k.id));
+  S.tasks = S.tasks.filter(t => !old.has(t.id));
+  S.tasks.forEach(t => t.depends_on = (t.depends_on || []).filter(d => !old.has(d)));
+  const ids = [];
+  rows.forEach((r, i) => {
+    const id = newId();
+    ids.push(id);
+    S.tasks.push({id, title: r.title.trim(), kind: parent.kind, due: r.due || parent.due, hours: +r.hours || 1, parent: parent.id,
+      depends_on: r.depends_on.filter(d => d >= 0 && d < i).map(d => ids[d]), done: false, notes: ""});
+  });
+  parent.hours = rows.reduce((s, r) => s + (+r.hours || 0), 0);
+  $("#breakDlg").close();
+  changed("已拆解完成，AI 正在重新排程");
+}
+
+/* ---------- edit dialog ---------- */
+let editing = null;
+function openEdit(id) {
+  const t = byId(id), f = $("#editForm");
+  editing = id;
+  f.title.value = t.title; f.hours.value = t.hours ?? 0; f.due.value = t.due || "";
+  f.notes.value = t.notes || ""; f.done.checked = !!t.done;
+  const own = new Set(t.depends_on || []);
+  const others = S.tasks.filter(o => o.id !== id && o.parent !== id);
+  $("#depList").innerHTML = others.length ? others.map(o => `<label class="check"><input type="checkbox" value="${o.id}" ${own.has(o.id) ? "checked" : ""}>${esc(fullName(o))}</label>`).join("") : `<small>沒有其他任務</small>`;
+  $("#editDlg").showModal();
+}
+
+/* ---------- chat: the AI may add or change things, applied without checks ---------- */
+const SUGS = ["12/5 要交資料庫作業", "下週三晚上 7 點到 9 點有讀書會", "每週二 13:10 到 15:00 有英文課", "11/20 早上 9 點到 11 點會計小考", "這週我該先做什麼？", "期末報告截止延後一週"];
+const FIELD = {title:"名稱", due:"截止", hours:"時數", done:"完成", weekday_hours:"平日時數", weekend_hours:"週末時數",
+  max_task_hours_per_day:"單一任務每日上限", blocked_dates:"不可用日"};
+function addMsg(who, html, chips, latency) {
+  const el = document.createElement("div");
+  el.className = `msg ${who} bounce`;
+  el.innerHTML = `${who === "bot" ? `<span class="av">${AVATAR()}</span>` : ""}<div class="bubble">${html}${chips?.length ?
+    `<div class="trace">${chips.map(c => `<span class="chip ${c.ok ? "" : "bad"}">${esc(c.text)}</span>`).join("")}</div>` : ""}${latency !== undefined ? `<span class="meta">${latency} 秒</span>` : ""}</div>`;
+  $("#chat").appendChild(el);
+  $("#chat").scrollTop = $("#chat").scrollHeight;
+  return el;
+}
+const md2html = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
+function applyChanges(d) {
+  const out = [];
+  for (const n of list(d.new_tasks)) {
+    if (!n.title) continue;
+    const t = {id: newId(), title: String(n.title).trim(), kind: KINDS[n.kind] ? n.kind : "other", due: String(n.due ?? ""),
+      hours: +n.hours || 0, parent: null, depends_on: [], done: false, notes: String(n.notes ?? "")};
+    S.tasks.push(t);
+    out.push({ok: true, text: `任務：${t.title}（${md(t.due)} 截止，${fmtH(t.hours)}）`});
+  }
+  for (const n of list(d.new_events)) {
+    if (!n.title) continue;
+    const e = {id: nextId(S.events, "e"), title: String(n.title).trim(), kind: n.kind === "exam" ? "exam" : "event",
+      date: String(n.date ?? ""), start: String(n.start ?? ""), end: String(n.end ?? ""), notes: String(n.notes ?? "")};
+    S.events.push(e);
+    out.push({ok: true, text: `${e.kind === "exam" ? "考試" : "活動"}：${e.title}（${md(e.date)} ${e.start}–${e.end}）`});
+  }
+  for (const n of list(d.new_classes)) {
+    if (!n.title) continue;
+    const c = {id: nextId(S.classes, "c"), title: String(n.title).trim(), weekday: +n.weekday || 1, start: String(n.start ?? ""), end: String(n.end ?? ""),
+      place: String(n.place ?? "")};
+    S.classes.push(c);
+    out.push({ok: true, text: `課表：每週${"一二三四五六日"[(c.weekday - 1) % 7] || "?"} ${c.start}–${c.end} ${c.title}`});
+  }
+  for (const c of list(d.task_changes)) {
+    const t = byId(c.task_id);
+    if (!t) { out.push({ok: false, text: `找不到任務 ${c.task_id}`}); continue; }
+    const keys = ["title", "due", "hours", "done"].filter(k => k in c);
+    keys.forEach(k => t[k] = c[k]);
+    if (keys.length) out.push({ok: true, text: `${t.title}：${keys.map(k => `${FIELD[k]} → ${c[k]}`).join("、")}`});
+  }
+  const sc = d.settings_changes;
+  if (sc && typeof sc === "object") {
+    const keys = ["weekday_hours", "weekend_hours", "max_task_hours_per_day", "blocked_dates"]
+      .filter(k => k in sc && JSON.stringify(sc[k]) !== JSON.stringify(S.settings[k]));
+    keys.forEach(k => S.settings[k] = sc[k]);
+    if (keys.length) out.push({ok: true, text: `條件：${keys.map(k => `${FIELD[k]} → ${Array.isArray(sc[k]) ? sc[k].join("、") || "無" : sc[k]}`).join("、")}`});
+  }
+  return out;
+}
+let chatting = false;
+async function ask(text) {
+  if (!text || chatting) return;
+  chatting = true;
+  addMsg("me", esc(text));
+  const wait = addMsg("bot", `<span class="typing" aria-label="思考中"><span></span><span></span><span></span></span>`);
+  try {
+    const r = await api("/api/chat", {message: text});
+    wait.remove();
+    if (!r.ok) { addMsg("bot", `${esc(r.error)}${rawBlock(r.raw)}`, null, r.latency_s); return; }
+    const applied = applyChanges(r.data);
+    addMsg("bot", md2html(r.data.reply || "（沒有回覆）"), applied, r.latency_s);
+    if (applied.some(a => a.ok)) changed("已依 AI 的判斷登記，重新排程中");
+  } catch (e) { wait.remove(); addMsg("bot", "連線好像中斷了，請確認 s1_web.py 還在執行。"); }
+  finally { chatting = false; }
+}
+
+/* ---------- timetable import: a vision model reads the photo, the user confirms before anything is saved ---------- */
+let tt = null;
+function shrinkImage(file, maxSide = 1600) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, maxSide / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      const g = c.getContext("2d");
+      g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.9));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("讀不到這張圖片，請換一張 PNG 或 JPG")); };
+    img.src = url;
+  });
+}
+const hhmm = s => { const m = String(s || "").match(/(\d{1,2})[:：](\d{2})/); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
+const timeRange = s => { const m = String(s || "").match(/(\d{1,2}[:：]\d{2})\s*[-–~～至到]\s*(\d{1,2}[:：]\d{2})/); return m ? [hhmm(m[1]), hhmm(m[2])] : null; };
+async function importTimetable(file) {
+  $("#ttImg").src = await shrinkImage(file).catch(() => "");
+  $("#ttBody").innerHTML = `<div class="thinking">${BUD()}<div>AI 正在看你的課表<span class="typing"><span></span><span></span><span></span></span></div></div>`;
+  $("#ttApply").disabled = true; $("#ttReplaceRow").hidden = true; $("#ttReplace").checked = false;
+  $("#ttDlg").showModal();
+  try {
+    const image = $("#ttImg").src;
+    if (!image.startsWith("data:")) throw new Error("讀不到這張圖片，請換一張 PNG 或 JPG");
+    const r = await (await fetch("/api/timetable", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({image})})).json();
+    if (!r.ok) { $("#ttBody").innerHTML = `<p>辨識失敗：${esc(r.error)}</p>${rawBlock(r.raw)}`; return; }
+    const periods = {};
+    for (const [k, v] of Object.entries(r.data.period_times || {})) {
+      const range = timeRange(v);
+      if (range && /^\d+$/.test(k)) periods[+k] = range;
+    }
+    const P = Object.keys(periods).map(Number).sort((a, b) => a - b);
+    const rows = list(r.data.classes).filter(c => c.title).map(c => {
+      const ps = (Array.isArray(c.periods) ? c.periods : []).map(Number).filter(p => periods[p]);
+      const p1 = ps.length ? Math.min(...ps) : P[0] ?? null;
+      return {title: String(c.title).trim(), weekday: Math.min(7, Math.max(1, +c.weekday || 1)), place: String(c.place ?? "").trim(),
+        p1, p2: ps.length ? Math.max(...ps) : p1, start: hhmm(c.start), end: hhmm(c.end)};
+    });
+    tt = {periods, P, rows, raw: r.raw, latency: r.latency_s};
+    drawTT();
+  } catch (e) { $("#ttBody").innerHTML = `<p>${esc(e.message || "連線失敗，請確認 s1_web.py 正在執行")}</p>`; }
+}
+function drawTT() {
+  const {P, periods} = tt, byPeriod = P.length > 0;
+  const popt = (sel, end) => P.map(p => `<option value="${p}" ${p === sel ? "selected" : ""}>第${p}節 ${periods[p][end ? 1 : 0]}</option>`).join("");
+  const wopt = sel => [1, 2, 3, 4, 5, 6, 7].map(w => `<option value="${w}" ${w === sel ? "selected" : ""}>星期${"一二三四五六日"[w - 1]}</option>`).join("");
+  $("#ttBody").innerHTML = tt.rows.length ? `<p style="margin:0;font-size:.88rem"><span class="chip lv-info">AI 辨識 · ${tt.latency} 秒</span> 找到 ${tt.rows.length} 門課。
+      AI 常把<b>跨好幾節的課</b>看錯，請對照上面的圖確認星期和${byPeriod ? "節次" : "時間"}再加入。</p>
+    <div class="ttrows">${tt.rows.map((r, i) => `<div class="ttrow"><div class="f">
+      <input class="inp" value="${esc(r.title)}" data-tt="title" data-i="${i}" aria-label="第 ${i + 1} 門課的名稱">
+      <div class="tt3">
+        <select class="inp" data-tt="weekday" data-i="${i}" aria-label="第 ${i + 1} 門課是星期幾">${wopt(r.weekday)}</select>
+        ${byPeriod ? `<select class="inp" data-tt="p1" data-i="${i}" aria-label="第 ${i + 1} 門課從第幾節開始">${popt(r.p1, false)}</select>
+          <select class="inp" data-tt="p2" data-i="${i}" aria-label="第 ${i + 1} 門課到第幾節結束">${popt(r.p2, true)}</select>`
+        : `<input class="inp" type="time" value="${r.start}" data-tt="start" data-i="${i}" aria-label="第 ${i + 1} 門課開始時間">
+          <input class="inp" type="time" value="${r.end}" data-tt="end" data-i="${i}" aria-label="第 ${i + 1} 門課結束時間">`}
+      </div>
+      <input class="inp" value="${esc(r.place)}" data-tt="place" data-i="${i}" placeholder="教室" aria-label="第 ${i + 1} 門課的教室">
+    </div><button class="btn icon sm" type="button" data-ttrm="${i}" aria-label="不要匯入 ${esc(r.title)}">×</button></div>`).join("")}</div>${rawBlock(tt.raw)}`
+    : `<p>AI 在這張圖裡沒有找到課程，換一張清楚一點的截圖試試。</p>${rawBlock(tt.raw)}`;
+  $("#ttApply").disabled = !tt.rows.length;
+  $("#ttReplaceRow").hidden = !S.classes.length || !tt.rows.length;
+}
+$("#ttPick").onclick = () => $("#ttFile").click();
+$("#ttFile").addEventListener("change", e => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (file) importTimetable(file);
+});
+$("#ttCancel").onclick = () => $("#ttDlg").close();
+$("#ttApply").onclick = () => {
+  const byPeriod = tt.P.length > 0, rows = tt.rows.filter(r => r.title.trim());
+  if (!byPeriod && rows.some(r => !r.start || !r.end)) return toast("有課還沒填開始和結束時間", true);
+  if ($("#ttReplace").checked) S.classes = [];
+  for (const r of rows) {
+    const [start, end] = byPeriod ? [tt.periods[Math.min(r.p1, r.p2)][0], tt.periods[Math.max(r.p1, r.p2)][1]] : [r.start, r.end];
+    S.classes.push({id: nextId(S.classes, "c"), title: r.title.trim(), weekday: r.weekday, start, end, place: r.place.trim()});
+  }
+  $("#ttDlg").close();
+  fixTab = "class";
+  changed(`已從圖片加入 ${rows.length} 門課，AI 正在重新排程`);
+};
+
+/* ---------- toast & motion ---------- */
+let toastTimer;
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = ""; void t.offsetWidth;
+  t.className = `show ${bad ? "bad" : ""}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 3200);
+}
+const osReduce = matchMedia("(prefers-reduced-motion: reduce)");
+function motionReduced() {
+  const m = document.documentElement.dataset.motion;
+  return m ? m === "reduce" : osReduce.matches;
+}
+function syncMotionBtn() {
+  const r = motionReduced();
+  $("#motionBtn").textContent = `減少動態效果：${r ? "開" : "關"}`;
+  $("#motionBtn").setAttribute("aria-pressed", r);
+}
+try { const m = localStorage.getItem("motion"); if (m) document.documentElement.dataset.motion = m; } catch (e) {}
+osReduce.addEventListener?.("change", syncMotionBtn);
+
+/* ---------- events ---------- */
+$("#kindPick").innerHTML = KIND_ORDER.map((k, i) => `<label class="k-${k}"><input type="radio" name="kind" value="${k}" form="addForm" ${i ? "" : "checked"}><span>${ICON[k]()}${KINDS[k]}</span></label>`).join("");
+document.querySelectorAll(".orn").forEach(el => el.innerHTML = ORN());
+$("#logo").innerHTML = LOGO();
+$("#chatAv").innerHTML = AVATAR();
+document.querySelectorAll("[data-art]").forEach(el => el.innerHTML = ART[el.dataset.art]());
+$("#heroArt").innerHTML = HERO();
+$("#sugs").innerHTML = SUGS.map(s => `<button class="btn sm" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join("");
+addMsg("bot", "你好，我是花語助理（System 1）。可以直接跟我說：<br>・有截止日的事：「12/5 要交資料庫作業」<br>・固定時段的活動：「下週三晚上 7 點到 9 點有讀書會」<br>・每週的課：「每週二 13:10 到 15:00 有英文課」<br>我會幫你登記，再重新安排。");
+
+$("#addOpen").onclick = () => $("#addDlg").showModal();
+$("#addCancel").onclick = () => $("#addDlg").close();
+$("#addForm").addEventListener("change", e => {
+  if (e.target.name === "kind") $("#addForm").hours.value = {report: 12, exam: 10, other: 4}[e.target.value];
+});
+$("#addForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target;
+  const t = {id: newId(), title: f.title.value.trim(), kind: f.querySelector("[name=kind]:checked").value, due: f.due.value,
+    hours: +f.hours.value || 0, parent: null, depends_on: [], done: false, notes: f.notes.value.trim()};
+  S.tasks.push(t);
+  f.title.value = ""; f.notes.value = "";
+  $("#addDlg").close();
+  changed(`已新增「${t.title}」，AI 正在重新排程`);
+  if (f.auto.checked && AI) openBreakdown(t.id);
+});
+
+function syncFixForm() {
+  const f = $("#fixForm"), type = f.querySelector("[name=type]:checked").value, off = type === "off";
+  $("#fxWeekday").hidden = type !== "class";
+  $("#fxDate").hidden = type === "class";
+  f.date.required = type !== "class";
+  $("#fxPrep").hidden = type !== "exam";
+  $("#fxTitle").hidden = $("#fxTimes").hidden = $("#fxNotes").hidden = off;
+  f.title.required = f.start.required = f.end.required = !off;
+  $("#fxNotesLabel").textContent = type === "class" ? "教室（選填）" : "備註（選填）";
+  f.title.placeholder = {class: "例如：資料庫系統", event: "例如：讀書會", exam: "例如：統計學期中考"}[type] || "";
+}
+$("#fixOpen").onclick = () => {
+  const f = $("#fixForm");
+  f.querySelector(`[name=type][value=${fixTab}]`).checked = true;
+  if (!f.date.value) f.date.value = selected;
+  syncFixForm();
+  $("#fixDlg").showModal();
+};
+$("#fixCancel").onclick = () => $("#fixDlg").close();
+$("#fixForm").addEventListener("change", e => { if (e.target.name === "type") syncFixForm(); });
+$("#fixForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target, type = f.querySelector("[name=type]:checked").value, title = f.title.value.trim();
+  if (type === "off") {
+    const blocked = S.settings.blocked_dates || [];
+    if (!blocked.includes(f.date.value)) S.settings.blocked_dates = [...blocked, f.date.value];
+    fixTab = "off";
+    $("#fixDlg").close();
+    return changed(`${md(f.date.value)} 設為整天不可用，AI 正在重新排程`);
+  }
+  if (type === "class") {
+    S.classes.push({id: nextId(S.classes, "c"), title, weekday: +f.weekday.value, start: f.start.value, end: f.end.value, place: f.notes.value.trim()});
+    fixTab = "class";
+  } else {
+    S.events.push({id: nextId(S.events, "e"), title, kind: type, date: f.date.value, start: f.start.value, end: f.end.value, notes: f.notes.value.trim()});
+    if (type === "exam" && f.prep.checked)
+      S.tasks.push({id: newId(), title: `準備${title}`, kind: "exam", due: f.date.value, hours: +f.prep_hours.value || 10,
+        parent: null, depends_on: [], done: false, notes: ""});
+    fixTab = "event";
+  }
+  f.title.value = ""; f.notes.value = "";
+  $("#fixDlg").close();
+  changed(`已加入「${title}」，AI 正在重新排程`);
+});
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-break],[data-edit],[data-del],[data-unblock],[data-unfix],[data-filter],[data-sug],[data-rm],[data-goto],[data-day],[data-redo],[data-view],[data-fixtab],[data-ttrm],[data-todaycal]");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.todaycal !== undefined) { selected = today(); view = "week"; return; }  // the link itself opens #cal
+  if (d.ttrm !== undefined) { tt.rows.splice(+d.ttrm, 1); drawTT(); }
+  else if (d.break) openBreakdown(d.break);
+  else if (d.edit) openEdit(d.edit);
+  else if (d.del) {
+    const t = byId(d.del);
+    if (!confirm(`確定刪除「${t.title}」${kidsOf(t.id).length ? "和它的子任務" : ""}？`)) return;
+    const doomed = new Set([t.id, ...kidsOf(t.id).map(k => k.id)]);
+    S.tasks = S.tasks.filter(x => !doomed.has(x.id));
+    S.tasks.forEach(x => x.depends_on = (x.depends_on || []).filter(id => !doomed.has(id)));
+    changed(`已刪除「${t.title}」`);
+  }
+  else if (d.unfix) {
+    const item = [...S.classes, ...S.events].find(x => x.id === d.unfix);
+    if (!item || !confirm(`確定刪除「${item.title}」？`)) return;
+    S.classes = S.classes.filter(x => x.id !== d.unfix);
+    S.events = S.events.filter(x => x.id !== d.unfix);
+    changed(`已刪除「${item.title}」`);
+  }
+  else if (d.unblock) { S.settings.blocked_dates = (S.settings.blocked_dates || []).filter(x => x !== d.unblock); changed(`已移除 ${md(d.unblock)} 的不可用日`); }
+  else if (d.filter) { filter = filter === d.filter ? "all" : d.filter; renderChecks(); }
+  else if (d.sug) ask(d.sug);
+  else if (d.redo) d.redo === "排程" ? loadRange(true) : runCheck(true);
+  else if (d.view) {
+    view = d.view;
+    try { localStorage.setItem("s1_view", view); } catch (e) {}
+    renderCal(true); loadRange();
+  }
+  else if (d.fixtab) { fixTab = d.fixtab; renderFixed(); }
+  else if (d.rm !== undefined) {
+    const i = +d.rm;
+    draft.rows.splice(i, 1);
+    draft.rows.forEach(r => r.depends_on = r.depends_on.filter(x => x !== i).map(x => x > i ? x - 1 : x));
+    drawDraft();
+  }
+  else if (d.goto) gotoItem(d.goto);
+  else if (d.day) selectDay(d.day, b);
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-goto]")) { e.preventDefault(); e.target.click(); }
+});
+function gotoItem(id) {
+  const ev = S.events.find(x => x.id === id), cl = S.classes.find(x => x.id === id);
+  if (ev || cl) {
+    if (ev && isDate(ev.date)) selected = ev.date;
+    fixTab = ev ? "event" : "class";
+    location.hash = "cal";
+    show("cal"); renderCal(false); renderFixed();
+    return;
+  }
+  const t = byId(id);
+  if (!t) return toast(`AI 提到的 ${id} 不存在`, true);
+  location.hash = "tasks";
+  show("tasks");
+  const el = document.getElementById(`task-${t.parent || t.id}`); if (!el) return;
+  requestAnimationFrame(() => {
+    el.scrollIntoView({behavior: motionReduced() ? "auto" : "smooth", block: "center"});
+    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  });
+}
+document.addEventListener("change", e => {
+  const id = e.target.dataset.done;
+  if (id) {
+    const t = byId(id);
+    t.done = e.target.checked;
+    if (t.done) kidsOf(id).forEach(k => k.done = true);
+    changed(t.done ? "又完成一件，辛苦了。" : "已改回未完成");
+  }
+  if (e.target.dataset.tt && tt) {
+    const r = tt.rows[+e.target.dataset.i], f = e.target.dataset.tt;
+    r[f] = ["weekday", "p1", "p2"].includes(f) ? +e.target.value : e.target.value;
+    if (f === "p1" && r.p2 < r.p1) { r.p2 = r.p1; drawTT(); }
+  }
+  if (e.target.dataset.f && draft) {
+    const r = draft.rows[+e.target.dataset.i];
+    r[e.target.dataset.f] = e.target.dataset.f === "hours" ? +e.target.value : e.target.value;
+  }
+});
+
+$("#prevP").onclick = () => moveCal(-1);
+$("#nextP").onclick = () => moveCal(1);
+$("#toToday").onclick = () => { selected = today(); renderCal(true); loadRange(); };
+
+$("#setForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const f = e.target, prevToday = today();
+  Object.assign(S.settings, {weekday_hours: +f.weekday_hours.value, weekend_hours: +f.weekend_hours.value,
+    max_task_hours_per_day: +f.max_task_hours_per_day.value, today: f.today.value});
+  if (today() !== prevToday) selected = today();
+  changed("條件已更新，AI 正在重新排程");
+});
+$("#realToday").onclick = () => { S.settings.today = ""; selected = today(); changed("已回到真實的今天"); };
+$("#resetData").onclick = () => {
+  if (!confirm("要把任務、課表、活動、條件和 AI 結果都重設成範例資料嗎？")) return;
+  S = seed(); selected = today();
+  changed("已重設範例資料");
+};
+
+$("#editForm").addEventListener("submit", e => {
+  if (e.submitter?.value !== "save") return;
+  const f = e.target, t = byId(editing);
+  Object.assign(t, {title: f.title.value.trim() || t.title, due: f.due.value, hours: +f.hours.value || 0, notes: f.notes.value, done: f.done.checked,
+    depends_on: [...$("#depList").querySelectorAll("input:checked")].map(i => i.value)});
+  if (t.done) kidsOf(t.id).forEach(k => k.done = true);
+  changed(`已更新「${t.title}」，AI 正在重新排程`);
+});
+
+$("#breakCancel").onclick = () => $("#breakDlg").close();
+$("#breakRetry").onclick = () => openBreakdown(draft.taskId);
+$("#breakAddRow").onclick = () => {
+  const last = draft.rows.length - 1;
+  draft.rows.push({title: "新的步驟", hours: 1, due: draft.rows[last]?.due || byId(draft.taskId).due, depends_on: last >= 0 ? [last] : []});
+  drawDraft();
+};
+$("#breakApply").onclick = applyBreakdown;
+
+$("#askForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("#askIn").value.trim(); $("#askIn").value = ""; ask(v);
+});
+$("#resetChat").onclick = async () => {
+  try { await fetch("/api/reset", {method: "POST"}); } catch (e) {}
+  $("#chat").innerHTML = "";
+  addMsg("bot", "對話已清除，我不記得之前聊過的內容了。");
+};
+$("#motionBtn").onclick = () => {
+  const next = motionReduced() ? "full" : "reduce";
+  document.documentElement.dataset.motion = next;
+  try { localStorage.setItem("motion", next); } catch (e) {}
+  syncMotionBtn();
+};
+syncMotionBtn();
+
+save();
+show(location.hash.slice(1));
+render();
+fetch("/api/status").then(r => r.json()).then(s => {
+  AI = s.ai;
+  $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI：${esc(s.model.split("/").pop())}` : `<span class="dot"></span>未設定 AI 金鑰`;
+  render();
+  if (AI) recompute();
+}).catch(() => toast("連不到伺服器，請確認 s1_web.py 正在執行", true));
+</script>
+</body>
+</html>

@@ -1,0 +1,896 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FAF6F1">
+<title>小日子任務簿</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500&family=Noto+Serif+TC:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#FAF6F1; --paper:#FFFDFA; --ink:#5B4E52; --ink-soft:#9A8C90; --line-c:#EADCD6;
+  --rose:#F7E6E6; --rose-d:#D9A7AE; --rose-dd:#B9808A;
+  --sage:#E8EEE2; --sage-d:#AFC2A2; --sage-dd:#6F8664;
+  --lilac:#EFEAF4; --lilac-d:#C3B4D3;
+  --cream:#F7EEDD; --cream-d:#DCC393;
+  --line:1px solid var(--line-c); --r:22px; --r-s:12px;
+  --shadow:0 6px 24px rgba(150,110,110,.08);
+  --serif:"Noto Serif TC","Songti TC","PMingLiU",serif;
+  --font:"Noto Sans TC","Microsoft JhengHei",system-ui,sans-serif;
+  --nav-h:72px; --safe-b:env(safe-area-inset-bottom,0px);
+  --app-w:430px; /* always a phone-width layout, even on desktop */
+  --petals:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cg opacity='.5'%3E%3Cg transform='translate(30 34)' fill='%23F1DADA'%3E%3Cellipse cy='-5' rx='3' ry='5'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(72)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(144)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(216)'/%3E%3Cellipse cy='-5' rx='3' ry='5' transform='rotate(288)'/%3E%3Ccircle r='2' fill='%23EAD3A6'/%3E%3C/g%3E%3Cpath d='M112 104q8-6 16 0q-8 6-16 0z' fill='%23DCE6D2'/%3E%3Cpath d='M120 118q6-7 13-3q-6 7-13 3z' fill='%23DCE6D2'/%3E%3Cellipse cx='96' cy='40' rx='2.4' ry='4' fill='%23EADFF2' transform='rotate(30 96 40)'/%3E%3Cellipse cx='44' cy='128' rx='2.4' ry='4' fill='%23F1DADA' transform='rotate(-40 44 128)'/%3E%3C/g%3E%3C/svg%3E");
+}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{
+  background-color:var(--bg); background-image:var(--petals); background-size:160px 160px;
+  color:var(--ink); font-family:var(--font); font-weight:400; font-size:15px; line-height:1.7; letter-spacing:.02em;
+  -webkit-tap-highlight-color:transparent;
+}
+/* wider screens: show the app as a phone-sized column in the middle */
+@media (min-width:600px){
+  body{background:#F1E8E3}
+  body::before{content:"";position:fixed;top:0;bottom:0;left:50%;width:var(--app-w);transform:translateX(-50%);z-index:-1;
+    background-color:var(--bg);background-image:var(--petals);background-size:160px 160px;box-shadow:0 0 60px rgba(150,110,110,.15)}
+}
+button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+.wrap{max-width:var(--app-w);margin:0 auto;padding:14px 16px calc(var(--nav-h) + var(--safe-b) + 26px)}
+.card{background:var(--paper);border:var(--line);border-radius:var(--r);padding:18px;box-shadow:var(--shadow)}
+.page{display:flex;flex-direction:column;gap:18px}
+.page[hidden]{display:none}
+.page.in{animation:fadeUp .5s ease-out}
+h1,h2,h3{margin:0;font-family:var(--serif);font-weight:600;letter-spacing:.08em}
+h2{font-size:1.12rem;display:flex;align-items:center;gap:8px}
+.orn svg{width:28px;height:28px;display:block}
+.card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+small,.soft{color:var(--ink-soft)}
+
+/* top bar */
+.top{position:sticky;top:0;z-index:4;background:rgba(250,246,241,.9);backdrop-filter:blur(8px);
+  border-bottom:var(--line);padding:calc(8px + env(safe-area-inset-top,0px)) 16px 8px;max-width:var(--app-w);margin:0 auto}
+.top .in{display:flex;align-items:center;gap:8px}
+.top .logo svg{width:34px;height:34px;display:block}
+.top h1{font-size:1.2rem;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.14em}
+
+/* bottom tab bar */
+.tabbar{position:fixed;left:50%;bottom:0;transform:translateX(-50%);width:min(var(--app-w),100%);z-index:5;
+  background:rgba(255,253,250,.94);backdrop-filter:blur(8px);border-top:var(--line);padding:6px 8px calc(6px + var(--safe-b))}
+.tabbar .in{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.tab{position:relative;display:flex;flex-direction:column;align-items:center;padding:4px 0 3px;border-radius:16px;
+  color:var(--ink-soft);text-decoration:none;font-size:.72rem;letter-spacing:.12em;transition:background .3s,color .3s}
+.tab svg{width:30px;height:30px;display:block;opacity:.75;transition:opacity .3s}
+.tab[aria-current="page"]{color:var(--rose-dd);background:var(--rose);font-weight:500}
+.tab[aria-current="page"] svg{opacity:1;animation:bloom .6s ease-out}
+.tab:focus-visible{outline:2px solid var(--rose-d);outline-offset:1px}
+.nb{position:absolute;top:0;left:calc(50% + 8px);min-width:18px;height:18px;padding:0 5px;border-radius:999px;
+  background:var(--rose-d);color:#fff;font-size:.66rem;letter-spacing:0;display:grid;place-items:center;line-height:1}
+.nb[hidden]{display:none}
+
+/* buttons & inputs */
+.btn{border:var(--line);border-radius:999px;background:var(--paper);padding:6px 16px;cursor:pointer;color:var(--ink);
+  box-shadow:0 2px 8px rgba(150,110,110,.08);transition:background .25s,box-shadow .25s,transform .25s;white-space:nowrap}
+.btn:active{transform:scale(.97)}
+.btn:disabled{opacity:.5;cursor:wait}
+.btn.pink{background:var(--rose-d);border-color:var(--rose-d);color:#fff}
+.btn.blue{background:var(--sage);border-color:var(--sage-d)}
+.btn.purple{background:var(--lilac);border-color:var(--lilac-d)}
+.btn.yellow{background:var(--cream);border-color:var(--cream-d)}
+.btn.sm{padding:2px 12px;font-size:.85rem}
+.btn.icon{padding:1px 9px}
+.field{display:flex;flex-direction:column;gap:4px;font-size:.88rem;color:var(--ink-soft)}
+.field input,.field select,.field textarea,.inp{border:var(--line);border-radius:var(--r-s);padding:7px 11px;background:#fff;min-width:0;width:100%;font-size:16px;color:var(--ink);transition:border-color .2s,box-shadow .2s}
+.field input:focus,.field select:focus,.field textarea:focus,.inp:focus{outline:none;border-color:var(--rose-d);box-shadow:0 0 0 3px var(--rose)}
+.btn:focus-visible,.day:focus-visible,.issue:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
+.row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+.chip{display:inline-block;border:1px solid var(--kd,var(--line-c));border-radius:999px;padding:0 10px;font-size:.76rem;line-height:1.6;background:var(--paper)}
+.k-report{--k:var(--sage);--kd:var(--sage-d)} .k-exam{--k:var(--lilac);--kd:var(--lilac-d)}
+.k-event{--k:var(--rose);--kd:var(--rose-d)} .k-other{--k:var(--cream);--kd:var(--cream-d)}
+.chip.k{background:var(--k)}
+
+/* about card (settings page) */
+.hero{text-align:center;overflow:hidden;background:linear-gradient(180deg,var(--paper),#FBF1EE)}
+.hero svg{width:100%;max-width:330px;height:auto;display:block;margin:0 auto}
+.hero h3{font-size:1.15rem;letter-spacing:.2em;margin-top:4px}
+.hero p{margin:4px 0 14px;color:var(--ink-soft);font-size:.9rem}
+.hero .bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+.badge{display:inline-flex;align-items:center;gap:6px;border:var(--line);border-radius:999px;padding:1px 12px;background:var(--paper);font-size:.8rem;white-space:nowrap;color:var(--ink-soft)}
+.dot{width:8px;height:8px;border-radius:50%;background:var(--cream-d)}
+.dot.on{background:var(--sage-d)}
+
+/* add form */
+.kinds{display:flex;gap:8px;flex-wrap:wrap}
+.kinds label{cursor:pointer}
+.kinds input{position:absolute;opacity:0;pointer-events:none}
+.kinds span{display:inline-flex;align-items:center;gap:4px;border:var(--line);border-radius:999px;padding:2px 14px 2px 4px;background:#fff;color:var(--ink);transition:background .25s,border-color .25s}
+.kinds span svg{width:26px;height:26px}
+.kinds input:checked+span{background:var(--k);border-color:var(--kd)}
+.kinds input:focus-visible+span{outline:2px solid var(--rose-d);outline-offset:2px}
+form.stack{display:flex;flex-direction:column;gap:12px}
+.check{display:flex;gap:8px;align-items:center;font-size:.88rem;color:var(--ink)}
+.check input,.task .title input,.subs li input{width:17px;height:17px;accent-color:var(--rose-d)}
+
+/* task list */
+.tasks{list-style:none;margin:14px 0 0;padding:0;display:flex;flex-direction:column;gap:12px}
+.task{position:relative;border:var(--line);border-radius:18px;background:var(--paper);padding:12px 12px 12px 18px;scroll-margin:90px;overflow:hidden}
+.task::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--kd)}
+.task.flash{animation:glow 1.4s ease 2}
+.task .head{display:flex;gap:10px;align-items:flex-start}
+.task .ico svg{width:38px;height:38px}
+.task .main{flex:1;min-width:0}
+.task .title{font-weight:500;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.task .meta{font-size:.8rem;color:var(--ink-soft);display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:3px}
+.task.done .title span{text-decoration:line-through;opacity:.55}
+.acts{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;margin-top:10px}
+.status{color:var(--ink);border-radius:6px;padding:0 6px}
+.status.late{background:var(--rose);color:var(--rose-dd)}
+.status.ok{background:var(--sage);color:var(--sage-dd)}
+.subs{list-style:none;margin:10px 0 0;padding:0 0 0 12px;border-left:1px dashed var(--kd);display:flex;flex-direction:column;gap:6px}
+.subs li{display:flex;align-items:center;gap:6px;font-size:.86rem;flex-wrap:wrap}
+.subs li .t{flex:1;min-width:110px}
+.subs li.done .t{text-decoration:line-through;opacity:.5}
+.empty{text-align:center;padding:14px;color:var(--ink-soft);font-size:.9rem}
+.empty svg{width:110px;height:auto;display:block;margin:0 auto 6px}
+
+/* week */
+.weekbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:14px 0 12px}
+.weekbar .label{font-family:var(--serif);font-size:1rem;letter-spacing:.1em;text-align:center;flex:1}
+.week{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+.day{border:var(--line);border-radius:18px;padding:7px 2px 6px;background:var(--paper);min-height:86px;cursor:pointer;
+  display:flex;flex-direction:column;align-items:center;gap:3px;transition:background .3s,border-color .3s,box-shadow .3s,transform .3s}
+.day .wd{font-size:.7rem;color:var(--ink-soft);line-height:1.2}
+.day .dn{font-family:var(--serif);font-weight:400;font-size:1.15rem;line-height:1.3}
+.day.weekend{background:#FBF3EA}
+.day.today{border-color:var(--rose-d)}
+.day.today .wd{color:var(--rose-dd)}
+.day.sel{background:var(--rose);border-color:var(--rose-d);box-shadow:0 6px 16px rgba(201,143,152,.25);transform:translateY(-2px)}
+.day.blocked{background:repeating-linear-gradient(45deg,var(--paper) 0 6px,var(--rose) 6px 12px)}
+.day.past{opacity:.55}
+.day .x{font-size:.68rem;color:var(--rose-dd)}
+.marks{display:flex;gap:3px;align-items:center;justify-content:center;min-height:15px;font-size:.68rem;color:var(--ink-soft)}
+.flag{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rose-d);box-shadow:0 0 0 2px var(--rose)}
+.cap{display:block;height:5px;border-radius:999px;background:var(--line-c);overflow:hidden}
+.day .cap{width:70%}
+.cap i{display:block;height:100%;border-radius:999px;background:var(--sage-d)}
+.cap.full i{background:var(--rose-d)}
+.legend{display:flex;gap:12px;flex-wrap:wrap;justify-content:center;align-items:center;font-size:.74rem;color:var(--ink-soft);margin-top:12px}
+.legend span{display:inline-flex;align-items:center;gap:5px}
+.bounce{animation:fadeUp .6s ease-out both;animation-delay:calc(var(--i,0) * 50ms)}
+.pop{animation:bloom .5s ease-out}
+
+.detail .dhd{display:flex;align-items:center;gap:12px;margin-bottom:12px}
+.detail .dhd svg{width:60px;height:auto;flex:none}
+.detail .dhd b{font-family:var(--serif);font-weight:600;letter-spacing:.08em}
+.detail .dhd .cap{margin-top:6px}
+.agenda{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.ag{display:flex;gap:10px;align-items:center;border:1px solid var(--kd,var(--line-c));border-radius:14px;padding:7px 12px;background:var(--k,var(--paper));font-size:.9rem}
+.ag .tm{flex:none;border-radius:999px;background:rgba(255,255,255,.8);padding:0 8px;font-size:.74rem;color:var(--ink-soft)}
+.ag.appt{border-style:dashed;background:var(--paper)}
+.ag.due{background:var(--paper);border-color:var(--rose-d)}
+.ag.due .tm{background:var(--rose);color:var(--rose-dd)}
+
+/* checks */
+.sum{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+.sum .chip{font-size:.82rem;padding:1px 12px}
+.lv-error{background:var(--rose);--kd:var(--rose-d)} .lv-warn{background:var(--cream);--kd:var(--cream-d)} .lv-info{background:var(--sage);--kd:var(--sage-d)}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:12px}
+.tabs .btn[aria-pressed="true"]{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
+.issues{list-style:none;padding:0;margin:0;display:flex;flex-direction:column;gap:8px}
+.issue{display:flex;gap:10px;align-items:flex-start;border:1px solid var(--kd);border-radius:14px;padding:9px 12px;cursor:pointer;font-size:.9rem}
+.issue .lv{flex:none;width:24px;height:24px;border:1px solid var(--kd);border-radius:50%;display:grid;place-items:center;background:var(--paper);font-size:.78rem;color:var(--ink-soft)}
+.issue small{display:block;font-size:.76rem}
+
+/* chat */
+.chat{display:flex;flex-direction:column;gap:12px;height:max(260px,calc(100dvh - 400px));overflow-y:auto;padding:4px 2px;margin:14px 0}
+.msg{display:flex;gap:8px;align-items:flex-end;max-width:90%}
+.msg.me{align-self:flex-end;flex-direction:row-reverse}
+.msg .av{flex:none;width:34px;height:34px}
+.bubble{border:var(--line);border-radius:18px 18px 18px 6px;padding:9px 13px;background:var(--paper);overflow-wrap:anywhere;font-size:.92rem}
+.msg.me .bubble{background:var(--rose);border-color:var(--rose-d);border-radius:18px 18px 6px 18px}
+.trace{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
+.trace .chip{font-size:.7rem;background:var(--sage);--kd:var(--sage-d)}
+.trace .chip.bad{background:var(--rose);--kd:var(--rose-d)}
+.sugs{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 8px;margin-bottom:4px;scrollbar-width:none}
+.ask{display:flex;gap:8px}
+.typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--rose-d);animation:breathe 1.2s infinite}
+.typing span:nth-child(2){animation-delay:.2s}.typing span:nth-child(3){animation-delay:.4s}
+
+/* dialogs are bottom sheets inside the phone column */
+dialog{border:var(--line);border-bottom:0;border-radius:26px 26px 0 0;padding:0;width:min(var(--app-w),100vw);max-width:100vw;max-height:none;
+  margin:auto auto 0;background:var(--paper);color:var(--ink);box-shadow:0 -10px 40px rgba(120,90,90,.15)}
+dialog::backdrop{background:rgba(91,78,82,.22);backdrop-filter:blur(2px)}
+dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
+.dlg{padding:12px 18px calc(18px + var(--safe-b));display:flex;flex-direction:column;gap:12px;max-height:90dvh;overflow:auto}
+.dlg::before{content:"";align-self:center;width:40px;height:4px;border-radius:9px;background:var(--line-c);flex:none}
+.dlg-foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
+.steps{display:flex;flex-direction:column;gap:10px}
+.step{display:grid;grid-template-columns:28px minmax(0,1fr) 70px 32px;gap:6px;align-items:center}
+.step .due-in{grid-column:2/4}
+.step .n{width:26px;height:26px;border:1px solid var(--kd);border-radius:50%;display:grid;place-items:center;background:var(--k);font-family:var(--serif);font-size:.85rem}
+.step .dep{grid-column:2/-1;font-size:.74rem;color:var(--ink-soft);margin-top:-4px}
+.thinking{text-align:center;padding:20px;color:var(--ink-soft)}
+.thinking svg{width:100px}
+.deps{display:flex;flex-direction:column;gap:2px;max-height:150px;overflow:auto;border:var(--line);border-radius:var(--r-s);padding:6px 10px}
+#toast{position:fixed;left:50%;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);transform:translateX(-50%);z-index:10;border:var(--line);border-radius:999px;
+  background:var(--paper);padding:8px 18px;box-shadow:0 8px 24px rgba(150,110,110,.18);font-size:.9rem;
+  width:max-content;max-width:calc(min(var(--app-w),100vw) - 32px);display:none}
+#toast.show{display:block;animation:toastIn .45s ease-out}
+#toast.bad{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
+.vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+
+/* ambient motion: slow and gentle */
+.sway{animation:sway 6s ease-in-out infinite;transform-box:fill-box;transform-origin:50% 100%}
+.sway.b{animation-delay:-2s}.sway.c{animation-delay:-4s}
+.fall{animation:fall 9s ease-in-out infinite;transform-box:fill-box;transform-origin:center}
+.fall.b{animation-delay:-3s}.fall.c{animation-delay:-6s}
+.glint{animation:breathe 3s ease-in-out infinite}
+.glint.b{animation-delay:1.2s}
+@keyframes sway{0%,100%{transform:rotate(-2deg)}50%{transform:rotate(2deg)}}
+@keyframes fall{0%{transform:translate(0,-6px) rotate(0);opacity:0}20%{opacity:.9}80%{opacity:.9}100%{transform:translate(18px,26px) rotate(80deg);opacity:0}}
+@keyframes breathe{0%,100%{opacity:.35}50%{opacity:1}}
+@keyframes fadeUp{0%{opacity:0;transform:translateY(10px)}100%{opacity:1;transform:none}}
+@keyframes bloom{0%{transform:scale(.9);opacity:.6}100%{transform:scale(1);opacity:1}}
+@keyframes sheetUp{0%{transform:translateY(100%)}100%{transform:none}}
+@keyframes toastIn{0%{opacity:0;transform:translate(-50%,10px)}100%{opacity:1;transform:translate(-50%,0)}}
+@keyframes glow{50%{box-shadow:0 0 0 5px var(--rose)}}
+
+/* reduced motion: OS setting (unless the user opted in) or the in-page toggle */
+@media (prefers-reduced-motion:reduce){
+  :root:not([data-motion="full"]) *,:root:not([data-motion="full"]) *::before{animation:none!important;transition:none!important}
+}
+:root[data-motion="reduce"] *,:root[data-motion="reduce"] *::before{animation:none!important;transition:none!important}
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="in">
+    <span class="logo" id="logo"></span>
+    <h1>小日子任務簿</h1>
+    <span class="badge" id="todayBadge">今天 —</span>
+  </div>
+</header>
+
+<main class="wrap">
+
+  <!-- 任務 -->
+  <section class="page" id="page-tasks" aria-labelledby="listH">
+    <div class="card">
+      <div class="card-head">
+        <h2 id="listH"><span class="orn"></span>任務清單</h2>
+        <button class="btn pink" type="button" id="addOpen">＋ 新增</button>
+      </div>
+      <ul class="tasks" id="taskList"></ul>
+    </div>
+  </section>
+
+  <!-- 週曆 -->
+  <section class="page" id="page-week" aria-labelledby="weekH" hidden>
+    <div class="card">
+      <h2 id="weekH"><span class="orn"></span>每週規劃</h2>
+      <div class="weekbar">
+        <button class="btn sm" id="prevW" type="button" aria-label="上一週">‹</button>
+        <span class="label" id="weekLabel" aria-live="polite"></span>
+        <button class="btn sm" id="nextW" type="button" aria-label="下一週">›</button>
+      </div>
+      <div class="week" id="week"></div>
+      <div class="legend">
+        <span><i class="flag"></i>有截止</span>
+        <span><span class="cap" style="width:28px"><i style="width:60%"></i></span>已排／可用</span>
+        <button class="btn sm yellow" id="thisW" type="button">回到本週</button>
+      </div>
+    </div>
+    <div class="card detail" id="detail"></div>
+  </section>
+
+  <!-- 檢查 -->
+  <section class="page" id="page-checks" aria-labelledby="chkH" hidden>
+    <div class="card">
+      <h2 id="chkH"><span class="orn"></span>截止・依賴・衝突</h2>
+      <div class="sum" id="sum"></div>
+      <div class="tabs" id="tabs"></div>
+      <ul class="issues" id="issues"></ul>
+    </div>
+  </section>
+
+  <!-- 助理 -->
+  <section class="page" id="page-chat" aria-labelledby="chatH" hidden>
+    <div class="card">
+      <h2 id="chatH"><span class="orn"></span>花語助理</h2>
+      <div class="chat" id="chat" aria-live="polite"></div>
+      <div class="sugs" id="sugs"></div>
+      <form class="ask" id="askForm">
+        <label class="vh" for="askIn">輸入訊息</label>
+        <input class="inp" id="askIn" maxlength="1000" placeholder="例如：報告截止延到 12/20" autocomplete="off">
+        <button class="btn pink" type="submit">送出</button>
+      </form>
+    </div>
+  </section>
+
+  <!-- 設定 -->
+  <section class="page" id="page-settings" aria-labelledby="setH" hidden>
+    <div class="card">
+      <h2 id="setH"><span class="orn"></span>排程條件</h2>
+      <form class="stack" id="setForm" style="margin-top:14px">
+        <div class="row2">
+          <label class="field">平日每天可用（小時）<input type="number" name="weekday_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
+          <label class="field">週末每天可用（小時）<input type="number" name="weekend_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
+        </div>
+        <div class="row2">
+          <label class="field">同一任務每天最多<input type="number" name="max_task_hours_per_day" min="0.5" max="16" step="0.5" inputmode="decimal"></label>
+          <label class="field">模擬「今天」<input type="date" name="today"></label>
+        </div>
+        <div class="field">不可用的日期（考試週、旅行…）
+          <div style="display:flex;gap:8px"><input class="inp" type="date" id="blockIn" aria-label="新增不可用日期"><button class="btn sm yellow" type="button" id="blockAdd">加入</button></div>
+          <div id="blockChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn pink" type="submit">套用並重新排程</button>
+          <button class="btn sm" type="button" id="realToday">回到真實今天</button>
+        </div>
+      </form>
+    </div>
+
+    <div class="card hero">
+      <div id="heroArt" role="img" aria-label="花瓶裡插著幾朵盛開的花"></div>
+      <h3>小日子任務簿</h3>
+      <p>把大任務細細拆成小步，溫柔地放進每一週，<br>也替你留意截止與撞期。</p>
+      <div class="bar">
+        <span class="badge" id="aiBadge"><span class="dot"></span>連線中…</span>
+        <button class="btn sm" id="motionBtn" type="button" aria-pressed="false">減少動態效果：關</button>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="分頁">
+  <div class="in" id="tabbar"></div>
+</nav>
+
+<dialog id="addDlg" aria-labelledby="addH">
+  <div class="dlg">
+    <h2 id="addH"><span class="orn"></span>新增任務</h2>
+    <form class="stack" id="addForm">
+      <label class="field">任務名稱<input name="title" required maxlength="60" placeholder="例如：完成期末報告"></label>
+      <div class="kinds" role="radiogroup" aria-label="任務類型" id="kindPick"></div>
+      <div class="row2">
+        <label class="field">截止日<input type="date" name="due" required></label>
+        <label class="field">預估時數<input type="number" name="hours" min="0" max="200" step="0.5" value="6" inputmode="decimal"></label>
+      </div>
+      <div class="row2" id="timeRow" hidden>
+        <label class="field">開始時間<input type="time" name="start_time"></label>
+        <label class="field">結束時間<input type="time" name="end_time"></label>
+      </div>
+      <label class="field">備註（給 AI 參考）<input name="notes" maxlength="300" placeholder="例如：3000 字、需要訪談兩位受訪者"></label>
+      <label class="check"><input type="checkbox" name="auto" checked>新增後請 AI 幫忙拆解步驟</label>
+      <div class="dlg-foot">
+        <button class="btn" type="button" id="addCancel">取消</button>
+        <button class="btn pink" type="submit">放進任務簿</button>
+      </div>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="editDlg" aria-labelledby="editH">
+  <form method="dialog" class="dlg" id="editForm">
+    <h2 id="editH">編輯任務</h2>
+    <label class="field">名稱<input name="title" required maxlength="60"></label>
+    <div class="row2 top-only">
+      <label class="field">類型<select name="kind"></select></label>
+      <label class="field">預估時數<input type="number" name="hours" min="0" max="200" step="0.5" inputmode="decimal"></label>
+    </div>
+    <div class="row2">
+      <label class="field">截止日<input type="date" name="due"></label>
+      <label class="field sub-only">時數<input type="number" name="hours_sub" min="0.5" max="100" step="0.5" inputmode="decimal"></label>
+    </div>
+    <div class="row2 top-only">
+      <label class="field">開始時間（固定行程）<input type="time" name="start_time"></label>
+      <label class="field">結束時間<input type="time" name="end_time"></label>
+    </div>
+    <div class="field">需要先完成（依賴）<div class="deps" id="depList"></div></div>
+    <label class="field">備註<input name="notes" maxlength="300"></label>
+    <label class="check"><input type="checkbox" name="done">已完成</label>
+    <div class="dlg-foot">
+      <button class="btn" value="cancel" formnovalidate>取消</button>
+      <button class="btn pink" value="save" id="editSave">儲存並重新排程</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="breakDlg" aria-labelledby="breakH">
+  <div class="dlg">
+    <h2 id="breakH">拆解任務</h2>
+    <div id="breakBody"></div>
+    <div class="dlg-foot">
+      <button class="btn" type="button" id="breakCancel">取消</button>
+      <button class="btn yellow" type="button" id="breakAddRow">＋ 加一步</button>
+      <button class="btn purple" type="button" id="breakRetry">重新產生</button>
+      <button class="btn pink" type="button" id="breakApply">套用到排程</button>
+    </div>
+  </div>
+</dialog>
+
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const WD = ["日","一","二","三","四","五","六"];
+const KIND_ORDER = ["report","exam","event","other"];
+let S = null, AI = false, weekStart = null, selected = null, filter = "all", busy = false, page = null;
+
+/* ---------- dates ---------- */
+const D = s => { const [y,m,d] = s.split("-").map(Number); return new Date(y, m-1, d); };
+const iso = d => `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+const add = (s, n) => { const d = D(s); d.setDate(d.getDate()+n); return iso(d); };
+const monday = s => add(s, -((D(s).getDay()+6) % 7));
+const md = s => s ? `${+s.slice(5,7)}/${+s.slice(8)}` : "—";
+const diff = (a, b) => Math.round((D(b) - D(a)) / 864e5);
+const fmtH = h => `${+(+h).toFixed(1)}h`;
+
+/* ---------- floral line art (all hand-drawn SVG) ---------- */
+const ROSE = "#F4D9DB", ROSE2 = "#E8BFC4", SAGE = "#DCE6D2", LILAC = "#E9E1F1", CREAM = "#F6E9CF", HEART = "#EBCB8B";
+const svg = (inner, vb="0 0 48 48", cls="") =>
+  `<svg viewBox="${vb}" aria-hidden="true"><g fill="none" stroke="#B08A91" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" class="${cls}">${inner}</g></svg>`;
+const flower = (x, y, r, fill = ROSE, cls = "") =>
+  `<g transform="translate(${x} ${y})"><g class="${cls}">${[0,72,144,216,288].map(a =>
+    `<ellipse cy="${-r*.55}" rx="${r*.42}" ry="${r*.6}" transform="rotate(${a})" fill="${fill}"/>`).join("")}<circle r="${r*.26}" fill="${HEART}"/></g></g>`;
+const leaf = (x, y, rot, len = 10) =>
+  `<path d="M0 0q${len/2} ${-len*.36} ${len} 0q${-len/2} ${len*.36} ${-len} 0z" transform="translate(${x} ${y}) rotate(${rot})" fill="${SAGE}"/>`;
+const ICON = {
+  report: () => svg(`<rect x="8" y="7" width="24" height="32" rx="4" fill="${SAGE}"/><path d="M13 16h14M13 22h14M13 28h9"/><path d="M36 43q-1-9 3-16"/>${leaf(37,36,-60,8)}${flower(40,24,6.5,ROSE)}`),
+  exam: () => svg(`<path d="M24 15q-8-5-17-3v25q9-2 17 3q8-5 17-3V12q-9-2-17 3z" fill="${LILAC}"/><path d="M24 15v25M11 19q5-1 9 1M11 25q5-1 9 1M28 20q4-2 9-1"/>${flower(33,28,6,ROSE)}`),
+  event: () => svg(`<path d="M24 42l-6-17M24 42V22M24 42l6-17"/>${leaf(20,32,-120,8)}${leaf(28,32,-60,8)}${flower(17,21,7,ROSE)}${flower(31,21,7,LILAC)}${flower(24,15,7.5,ROSE2)}<path d="M20 37q4 3 8 0M22 38l-3 6M26 38l3 6" stroke="#D9A7AE"/>`),
+  other: () => svg(`<path d="M24 30q-2 7 0 13"/>${leaf(24,38,-150,10)}${leaf(24,36,-30,9)}${flower(24,19,15,CREAM)}`),
+};
+const ORN = () => svg(`<path d="M8 42q8-8 15-25"/>${leaf(12,34,-40,9)}${leaf(17,25,-140,8)}${flower(26,15,11,ROSE)}`);
+const LOGO = () => svg(`<path d="M24 44q-2-10 0-18"/>${leaf(24,38,-150,10)}${leaf(24,35,-30,9)}${flower(24,18,14,ROSE,"sway")}`);
+const AVATAR = () => svg(`<circle cx="24" cy="24" r="21" fill="#FBF1EE"/>${flower(24,24,15,ROSE)}`);
+const EMPTY = () => svg(`<path d="M40 66q-9-12-2-26h20q7 14-2 26z" fill="${CREAM}"/><path d="M48 40q-1-12 7-22"/>${leaf(51,30,-50,10)}${flower(56,17,12,ROSE,"sway")}<ellipse class="fall" cx="70" cy="30" rx="2.2" ry="3.6" fill="${ROSE}"/>`, "0 0 96 72");
+const BLOOM = () => svg(`<path d="M48 66l-12-28M48 66V30M48 66l12-28"/>${leaf(40,52,-115,11)}${leaf(56,52,-65,11)}${flower(34,34,14,ROSE,"sway")}${flower(62,34,14,LILAC,"sway b")}${flower(48,24,16,ROSE2,"sway c")}<path d="M42 58q6 4 12 0M45 60l-4 8M51 60l4 8" stroke="#D9A7AE"/><circle class="glint" cx="20" cy="18" r="1.6" fill="${HEART}" stroke="none"/><circle class="glint b" cx="78" cy="20" r="1.6" fill="${HEART}" stroke="none"/>`, "0 0 96 72");
+const BUD = () => svg(`<path d="M48 68V44"/>${leaf(48,58,-150,12)}${leaf(48,54,-30,11)}<g class="sway"><path d="M48 44q-11-9 0-26q11 17 0 26z" fill="${ROSE}"/><path d="M48 44q-5-8 0-18"/></g><circle class="glint" cx="30" cy="22" r="1.8" fill="${HEART}" stroke="none"/><circle class="glint b" cx="68" cy="16" r="1.6" fill="${ROSE2}" stroke="none"/><circle class="glint" cx="64" cy="40" r="1.3" fill="${LILAC}" stroke="none"/>`, "0 0 96 72");
+const HERO = () => {
+  const stems = [[130,72,ROSE,14,""],[180,46,ROSE2,16,"b"],[232,74,LILAC,14,"c"],[150,104,CREAM,10,"b"],[212,108,ROSE,10,""],[104,116,LILAC,8,"c"],[258,114,CREAM,8,""]];
+  return svg(`<path d="M30 196h300" stroke-dasharray="2 7"/>
+    ${stems.map(([x, y]) => `<path d="M180 140Q${(180+x)/2 + (x < 180 ? 8 : -8)} ${(140+y)/2 + 10} ${x} ${y}"/>`).join("")}
+    ${leaf(160,110,-140,16)}${leaf(198,112,-40,16)}${leaf(170,86,-120,14)}${leaf(192,84,-60,14)}${leaf(132,120,-160,12)}${leaf(232,122,-20,12)}
+    ${stems.map(([x, y, f, r, c]) => flower(x, y, r * 1.9, f, `sway ${c}`)).join("")}
+    <path d="M156 196q-20-28-4-58h56q16 30-4 58z" fill="${CREAM}"/><path d="M152 138q28 9 56 0"/><path d="M164 168q16 6 32 0" stroke="#D9A7AE"/>
+    <ellipse class="fall" cx="72" cy="50" rx="3" ry="5" fill="${ROSE}"/><ellipse class="fall b" cx="290" cy="40" rx="3" ry="5" fill="${LILAC}"/>
+    <ellipse class="fall c" cx="300" cy="120" rx="2.6" ry="4.4" fill="${ROSE2}"/><ellipse class="fall b" cx="50" cy="130" rx="2.6" ry="4.4" fill="${CREAM}"/>`, "0 0 360 200");
+};
+
+/* ---------- pages & bottom tab bar ---------- */
+const PAGES = [
+  ["tasks", "任務", `<rect x="10" y="7" width="26" height="34" rx="5" fill="#FBF3F0"/><path d="M16 17h14M16 24h14M16 31h8"/>${flower(36,36,10,ROSE)}`],
+  ["week", "週曆", `<rect x="7" y="11" width="34" height="29" rx="5" fill="#FBF3F0"/><path d="M7 19h34M16 7v7M32 7v7"/>${flower(24,30,11,ROSE)}`],
+  ["checks", "檢查", `<circle cx="21" cy="21" r="13" fill="#FBF3F0"/><path d="M31 31l9 9"/>${flower(21,21,11,SAGE)}`],
+  ["chat", "助理", `<path d="M8 13a5 5 0 0 1 5-5h22a5 5 0 0 1 5 5v14a5 5 0 0 1-5 5H21l-8 7v-7a5 5 0 0 1-5-5z" fill="#FBF3F0"/>${flower(24,20,11,ROSE)}`],
+  ["settings", "設定", `<path d="M9 14h30M9 24h30M9 34h30"/>${flower(18,14,8,ROSE)}${flower(31,24,8,SAGE)}${flower(21,34,8,LILAC)}`],
+];
+$("#tabbar").innerHTML = PAGES.map(([k, l, ic]) =>
+  `<a class="tab" href="#${k}" data-tab="${k}">${svg(ic)}<span>${l}</span>${k === "checks" ? `<span class="nb" id="nbChecks" hidden></span>` : ""}</a>`).join("");
+function show(p) {
+  if (!PAGES.some(([k]) => k === p)) p = "tasks";
+  if (p === page) return;
+  page = p;
+  document.querySelectorAll(".page").forEach(s => {
+    const on = s.id === `page-${p}`;
+    s.hidden = !on;
+    if (on) { s.classList.remove("in"); void s.offsetWidth; s.classList.add("in"); }
+  });
+  document.querySelectorAll(".tab").forEach(t => t.dataset.tab === p ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
+  window.scrollTo(0, 0);
+  if (!S) return;
+  if (p === "week") renderWeek(true);
+  if (p === "chat") $("#chat").scrollTop = $("#chat").scrollHeight;
+}
+addEventListener("hashchange", () => show(location.hash.slice(1)));
+
+/* ---------- api ---------- */
+async function post(url, body) {
+  const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  return r.json();
+}
+const cleanErr = t => String(t).replace(/^Error executing tool \w+:\s*/, "");
+async function tool(name, args, okMsg) {
+  if (busy) return false;
+  busy = true;
+  try {
+    const r = await post("/api/tool", {name, args});
+    if (r.state) S = r.state;
+    if (!r.ok) toast(cleanErr(r.result), true); else toast(okMsg || r.result);
+    render();
+    return r.ok;
+  } catch (e) { toast("連線失敗，請確認伺服器還在執行", true); return false; }
+  finally { busy = false; }
+}
+async function load() {
+  const r = await (await fetch("/api/state")).json();
+  S = r.state; AI = r.ai;
+  weekStart = monday(S.schedule.today);
+  render();
+  renderWeek(true);
+}
+
+/* ---------- helpers on state ---------- */
+const byId = id => S.tasks.find(t => t.id === id);
+const kidsOf = id => S.tasks.filter(t => t.parent === id);
+const fullName = t => t.parent && byId(t.parent) ? `${byId(t.parent).title} › ${t.title}` : t.title;
+const dueOf = t => t.due || (t.parent && byId(t.parent)?.due) || null;
+function statusOf(t) {
+  const sc = S.schedule;
+  if (t.done) return `<span class="status ok">已完成</span>`;
+  if (t.kind === "event" && !kidsOf(t.id).length) return t.start_time ? `<span>${t.start_time}–${t.end_time}</span>` : "";
+  if (sc.unscheduled.includes(t.id)) return `<span class="status late">排不進去</span>`;
+  const fin = sc.finish[t.id], due = dueOf(t);
+  if (!fin) return "";
+  if (due && fin > due) return `<span class="status late">預計 ${md(fin)} 完成（晚了）</span>`;
+  return `<span class="status ok">預計 ${md(fin)} 完成</span>`;
+}
+
+/* ---------- render ---------- */
+function render() {
+  renderHeader(); renderSettings(); renderTasks(); renderWeek(false); renderChecks();
+}
+function renderHeader() {
+  $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI 已連線（Cloudflare）` : `<span class="dot"></span>未設定 AI：使用內建範本`;
+  $("#todayBadge").textContent = `今天 ${md(S.schedule.today)}${S.settings.today ? "（模擬）" : ""}`;
+  const errs = S.checks.filter(i => i.level === "error").length;
+  $("#nbChecks").hidden = !errs;
+  $("#nbChecks").textContent = errs;
+}
+function renderSettings() {
+  const f = $("#setForm"), s = S.settings;
+  if (!f.contains(document.activeElement)) {
+    f.weekday_hours.value = s.weekday_hours; f.weekend_hours.value = s.weekend_hours;
+    f.max_task_hours_per_day.value = s.max_task_hours_per_day; f.today.value = s.today || "";
+  }
+  $("#blockChips").innerHTML = s.blocked_dates.length ? s.blocked_dates.map(d =>
+    `<span class="chip lv-error">${md(d)}（${WD[D(d).getDay()]}） <button class="btn icon sm" type="button" data-unblock="${d}" aria-label="移除 ${d}">×</button></span>`).join("")
+    : `<small>沒有，每一天都可以安排</small>`;
+}
+function renderTasks() {
+  const tops = S.tasks.filter(t => !t.parent).sort((a, b) =>
+    (a.done - b.done) || String(a.due || "9999").localeCompare(String(b.due || "9999")));
+  if (!tops.length) {
+    $("#taskList").innerHTML = `<li class="empty">${EMPTY()}這裡還很安靜，從「＋ 新增」種下第一件事吧。</li>`;
+    return;
+  }
+  const today = S.schedule.today;
+  $("#taskList").innerHTML = tops.map(t => {
+    const kids = kidsOf(t.id);
+    const left = t.due ? diff(today, t.due) : null;
+    const leftTxt = left === null ? "" : left < 0 ? `逾期 ${-left} 天` : left === 0 ? "今天" : `剩 ${left} 天`;
+    const subs = kids.length ? `<ol class="subs">${kids.map(k => `
+      <li class="${k.done ? "done" : ""}">
+        <input type="checkbox" ${k.done ? "checked" : ""} data-done="${k.id}" aria-label="完成 ${esc(k.title)}">
+        <span class="t">${esc(k.title)}</span>
+        <small>${fmtH(k.hours)} · 截止 ${md(k.due)}</small> ${statusOf(k)}
+        <button class="btn icon sm" data-edit="${k.id}" aria-label="編輯 ${esc(k.title)}">✎</button>
+        <button class="btn icon sm" data-del="${k.id}" aria-label="刪除 ${esc(k.title)}">×</button>
+      </li>`).join("")}</ol>` : "";
+    const deps = (t.depends_on || []).map(d => byId(d)).filter(Boolean).map(d => `先完成「${esc(d.title)}」`).join("、");
+    return `<li class="task k-${t.kind} ${t.done ? "done" : ""}" id="task-${t.id}">
+      <div class="head">
+        <span class="ico">${ICON[t.kind]()}</span>
+        <div class="main">
+          <div class="title"><input type="checkbox" ${t.done ? "checked" : ""} data-done="${t.id}" aria-label="完成 ${esc(t.title)}"><span>${esc(t.title)}</span></div>
+          <div class="meta"><span class="chip k">${S.kinds[t.kind]}</span>
+            <span>截止 ${md(t.due)}${leftTxt ? `（${leftTxt}）` : ""}</span>
+            ${t.kind !== "event" ? `<span>${fmtH(t.hours)}</span>` : ""}${statusOf(t)}
+            ${deps ? `<span>${deps}</span>` : ""}</div>
+        </div>
+      </div>
+      <div class="acts">
+        ${t.done ? "" : `<button class="btn sm yellow" data-break="${t.id}">✿ ${kids.length ? "重新拆解" : "AI 拆解"}</button>`}
+        <button class="btn sm" data-edit="${t.id}">編輯</button>
+        <button class="btn sm" data-del="${t.id}">刪除</button>
+      </div>${subs}</li>`;
+  }).join("");
+}
+
+function dayData(day) {
+  const work = S.schedule.allocations.filter(a => a.date === day).map(a => ({...a, task: byId(a.task_id)})).filter(a => a.task);
+  const appts = S.tasks.filter(t => t.due === day && t.start_time && t.end_time && !t.done).sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const dues = S.tasks.filter(t => t.due === day && !t.done && !t.parent && !(t.start_time && t.kind === "event"));
+  const info = S.schedule.days[day];
+  return {work, appts, dues, info};
+}
+function renderWeek(bounce = true) {
+  const today = S.schedule.today, end = add(weekStart, 6);
+  if (!selected || selected < weekStart || selected > end) selected = today >= weekStart && today <= end ? today : weekStart;
+  $("#weekLabel").textContent = `${D(weekStart).getMonth()+1}/${D(weekStart).getDate()} – ${D(end).getMonth()+1}/${D(end).getDate()}`;
+  let html = "";
+  for (let i = 0; i < 7; i++) {
+    const day = add(weekStart, i), {work, appts, dues, info} = dayData(day);
+    const used = work.reduce((s, a) => s + a.hours, 0), free = info ? info.free : null;
+    const pct = free ? Math.min(100, used / free * 100) : 0;
+    const wd = D(day).getDay(), n = work.length + appts.length;
+    const cls = ["day", wd === 0 || wd === 6 ? "weekend" : "", day === today ? "today" : "", day === selected ? "sel" : "",
+      info?.blocked ? "blocked" : "", day < today ? "past" : "", bounce ? "bounce" : ""].join(" ");
+    html += `<button type="button" class="${cls}" style="--i:${i}" data-day="${day}" aria-pressed="${day === selected}"
+        aria-label="${day} 星期${WD[wd]}，排了 ${+used.toFixed(1)} 小時${dues.length ? `，${dues.length} 個截止` : ""}">
+      <span class="wd">${day === today ? "今天" : WD[wd]}</span>
+      <b class="dn">${D(day).getDate()}</b>
+      ${info?.blocked ? `<span class="x">休</span>` : `<span class="cap ${free !== null && used >= free && free > 0 ? "full" : ""}"><i style="width:${pct}%"></i></span>`}
+      <span class="marks">${dues.length ? `<i class="flag"></i>` : ""}${n ? n : ""}</span>
+    </button>`;
+  }
+  $("#week").innerHTML = html;
+  renderDetail(false);
+}
+function renderDetail(bounce = true) {
+  const {work, appts, dues, info} = dayData(selected);
+  const used = work.reduce((s, a) => s + a.hours, 0);
+  const items = [
+    ...appts.map(t => `<li class="ag appt k-${t.kind}"><span class="tm">${t.start_time}–${t.end_time}</span>${esc(t.title)}</li>`),
+    ...dues.map(t => `<li class="ag due"><span class="tm">截止</span>${esc(t.title)}</li>`),
+    ...work.map(a => `<li class="ag k-${a.task.kind}"><span class="tm">${fmtH(a.hours)}</span>${esc(fullName(a.task))}</li>`),
+  ];
+  const sub = info ? (info.blocked ? "不可用日" : `已排 ${+used.toFixed(1)} / 可用 ${+info.free.toFixed(1)} 小時`) : "";
+  const pct = info?.free ? Math.min(100, used / info.free * 100) : 0;
+  $("#detail").innerHTML = `<div class="${bounce ? "bounce" : ""}">
+    <div class="dhd">${items.length ? BLOOM() : EMPTY()}
+      <div style="flex:1;min-width:0"><b>${md(selected)}（星期${WD[D(selected).getDay()]}）</b><br><small>${sub}</small>
+        ${info && !info.blocked ? `<span class="cap ${used >= info.free && info.free > 0 ? "full" : ""}"><i style="width:${pct}%"></i></span>` : ""}</div></div>
+    ${items.length ? `<ul class="agenda">${items.join("")}</ul>` : `<div class="soft">這天留白，給自己一點喘息。</div>`}</div>`;
+}
+function goWeek(start) {
+  weekStart = start;
+  renderWeek(true);
+}
+
+function renderChecks() {
+  const all = S.checks;
+  const count = lv => all.filter(i => i.level === lv).length;
+  $("#sum").innerHTML = `<span class="chip lv-error">問題 ${count("error")}</span><span class="chip lv-warn">提醒 ${count("warn")}</span><span class="chip lv-info">資訊 ${count("info")}</span>`;
+  const tabs = [["all","全部"],["deadline","截止日"],["dependency","依賴"],["conflict","衝突"]];
+  $("#tabs").innerHTML = tabs.map(([k, l]) => `<button class="btn sm" type="button" data-filter="${k}" aria-pressed="${filter === k}">${l} ${k === "all" ? all.length : all.filter(i => i.category === k).length}</button>`).join("");
+  const order = {error:0, warn:1, info:2};
+  const list = all.filter(i => filter === "all" || i.category === filter).sort((a, b) => order[a.level] - order[b.level]);
+  const CAT = {deadline:"截止日", dependency:"依賴", conflict:"衝突"}, MARK = {error:"✕", warn:"!", info:"i"};
+  $("#issues").innerHTML = list.length ? list.map(i => `<li class="issue lv-${i.level}" data-goto="${i.task_id || ""}" tabindex="0">
+      <span class="lv">${MARK[i.level]}</span><div>${esc(i.message)}<small>${CAT[i.category]}${i.task_id ? " · 點此前往任務" : ""}</small></div></li>`).join("")
+    : `<li class="empty">${BLOOM()}一切安好，沒有需要留意的地方。</li>`;
+}
+
+/* ---------- breakdown dialog ---------- */
+let draft = null;
+async function openBreakdown(taskId) {
+  const t = byId(taskId);
+  draft = {taskId, rows: [], source: null, kind: t.kind};
+  $("#breakH").textContent = `拆解「${t.title}」`;
+  $("#breakBody").innerHTML = `<div class="thinking">${BUD()}<div>${AI ? "正在細細思考步驟" : "正在套用內建範本"}<span class="typing"><span></span><span></span><span></span></span></div></div>`;
+  setBreakBtns(true);
+  if (!$("#breakDlg").open) $("#breakDlg").showModal();
+  try {
+    const r = await post("/api/breakdown", {task_id: taskId});
+    if (!r.ok) throw new Error(r.result);
+    draft.rows = r.proposal; draft.source = r.source;
+    drawDraft();
+  } catch (e) {
+    $("#breakBody").innerHTML = `<p>拆解失敗：${esc(cleanErr(e.message))}</p>`;
+  } finally { setBreakBtns(false); }
+}
+function setBreakBtns(dis) { ["#breakAddRow","#breakRetry","#breakApply"].forEach(s => $(s).disabled = dis); }
+function drawDraft() {
+  const total = draft.rows.reduce((s, r) => s + (+r.hours || 0), 0);
+  const src = draft.source === "ai" ? `<span class="chip lv-info">AI 建議</span>` : `<span class="chip lv-warn">內建範本${AI ? "（AI 這次沒回應）" : ""}</span>`;
+  $("#breakBody").innerHTML = `<p style="margin:0;font-size:.9rem">${src} 共 ${draft.rows.length} 步、${+total.toFixed(1)} 小時；每一步都可以修改，截止日是自動配好的小里程碑。</p>
+    <div class="steps k-${draft.kind}">${draft.rows.map((r, i) => `
+      <div class="step">
+        <span class="n">${i + 1}</span>
+        <input class="inp" value="${esc(r.title)}" data-f="title" data-i="${i}" aria-label="第 ${i+1} 步名稱">
+        <input class="inp" type="number" min="0.5" max="100" step="0.5" value="${r.hours}" data-f="hours" data-i="${i}" aria-label="第 ${i+1} 步時數" inputmode="decimal">
+        <button class="btn icon sm" type="button" data-rm="${i}" aria-label="刪除第 ${i+1} 步">×</button>
+        <input class="inp due-in" type="date" value="${r.due || ""}" data-f="due" data-i="${i}" aria-label="第 ${i+1} 步截止日">
+        ${r.depends_on.length ? `<span class="dep">接在第 ${r.depends_on.map(d => d + 1).join("、")} 步之後</span>` : ""}
+      </div>`).join("")}</div>`;
+}
+
+/* ---------- edit dialog ---------- */
+let editing = null;
+function openEdit(id) {
+  const t = byId(id), f = $("#editForm"), isSub = !!t.parent;
+  editing = id;
+  f.title.value = t.title; f.kind.value = t.kind; f.hours.value = t.hours ?? 0; f.hours_sub.value = t.hours ?? 1;
+  f.due.value = t.due || ""; f.start_time.value = t.start_time || ""; f.end_time.value = t.end_time || "";
+  f.notes.value = t.notes || ""; f.done.checked = !!t.done;
+  f.querySelectorAll(".top-only").forEach(el => el.hidden = isSub);
+  f.querySelectorAll(".sub-only").forEach(el => el.hidden = !isSub);
+  const own = new Set(t.depends_on || []);
+  const others = S.tasks.filter(o => o.id !== id && o.parent !== id);
+  $("#depList").innerHTML = others.length ? others.map(o => `<label class="check"><input type="checkbox" value="${o.id}" ${own.has(o.id) ? "checked" : ""}>${esc(fullName(o))}</label>`).join("") : `<small>沒有其他任務</small>`;
+  $("#editDlg").showModal();
+}
+
+/* ---------- chat ---------- */
+const SUGS = ["這週我該先做什麼？", "幫我檢查有沒有時間衝突", "期末報告截止延後一週，重新排程", "我週末只能讀 3 小時，重排看看"];
+function addMsg(who, html, trace) {
+  const el = document.createElement("div");
+  el.className = `msg ${who} bounce`;
+  el.innerHTML = `${who === "bot" ? `<span class="av">${AVATAR()}</span>` : ""}<div class="bubble">${html}${trace?.length ?
+    `<div class="trace">${trace.map(t => `<span class="chip ${t.ok ? "" : "bad"}" title="${esc(t.result)}">工具 ${esc(t.tool)} ${t.ok ? "✓" : "✕"}</span>`).join("")}</div>` : ""}</div>`;
+  $("#chat").appendChild(el);
+  $("#chat").scrollTop = $("#chat").scrollHeight;
+  return el;
+}
+const md2html = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
+async function ask(text) {
+  if (!text || busy) return;
+  busy = true;
+  addMsg("me", esc(text));
+  const wait = addMsg("bot", `<span class="typing" aria-label="思考中"><span></span><span></span><span></span></span>`);
+  try {
+    const r = await post("/api/chat", {message: text});
+    wait.remove();
+    addMsg("bot", md2html(r.reply), r.trace);
+    if (r.state) { S = r.state; render(); }
+  } catch (e) { wait.remove(); addMsg("bot", "連線好像中斷了，請確認伺服器還在執行。"); }
+  finally { busy = false; }
+}
+
+/* ---------- toast & motion ---------- */
+let toastTimer;
+function toast(msg, bad = false) {
+  const t = $("#toast");
+  t.textContent = msg; t.className = ""; void t.offsetWidth;
+  t.className = `show ${bad ? "bad" : ""}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 3200);
+}
+const osReduce = matchMedia("(prefers-reduced-motion: reduce)");
+function motionReduced() {
+  const m = document.documentElement.dataset.motion;
+  return m ? m === "reduce" : osReduce.matches;
+}
+function syncMotionBtn() {
+  const r = motionReduced();
+  $("#motionBtn").textContent = `減少動態效果：${r ? "開" : "關"}`;
+  $("#motionBtn").setAttribute("aria-pressed", r);
+}
+try { const m = localStorage.getItem("motion"); if (m) document.documentElement.dataset.motion = m; } catch (e) {}
+osReduce.addEventListener?.("change", syncMotionBtn);
+
+/* ---------- events ---------- */
+$("#kindPick").innerHTML = KIND_ORDER.map((k, i) => `<label class="k-${k}"><input type="radio" name="kind" value="${k}" form="addForm" ${i ? "" : "checked"}><span>${ICON[k]()}${["報告","考試","活動","其他"][i]}</span></label>`).join("");
+$("#editForm").kind.innerHTML = KIND_ORDER.map((k, i) => `<option value="${k}">${["報告","考試","活動","其他"][i]}</option>`).join("");
+document.querySelectorAll(".orn").forEach(el => el.innerHTML = ORN());
+$("#logo").innerHTML = LOGO();
+$("#heroArt").innerHTML = HERO();
+$("#sugs").innerHTML = SUGS.map(s => `<button class="btn sm" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join("");
+addMsg("bot", "你好，我是花語助理。想調整截止日、每天可用的時間，都可以告訴我，我會替你重新安排，也一併留意衝突。");
+
+$("#addOpen").onclick = () => $("#addDlg").showModal();
+$("#addCancel").onclick = () => $("#addDlg").close();
+$("#addForm").addEventListener("change", e => {
+  if (e.target.name === "kind") {
+    const timed = ["exam", "event"].includes(e.target.value);
+    $("#timeRow").hidden = !timed;
+    if (e.target.value === "event") $("#addForm").hours.value = 3;
+  }
+});
+$("#addForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, before = new Set(S.tasks.map(t => t.id));
+  const args = {title: f.title.value, kind: f.querySelector("[name=kind]:checked").value, due: f.due.value,
+    hours: +f.hours.value || 0, notes: f.notes.value};
+  if (f.start_time.value || f.end_time.value) Object.assign(args, {start_time: f.start_time.value, end_time: f.end_time.value});
+  if ($("#timeRow").hidden) { delete args.start_time; delete args.end_time; }
+  const ok = await tool("add_task", args, `已新增「${args.title}」並重新排程`);
+  if (!ok) return;
+  const created = S.tasks.find(t => !before.has(t.id));
+  f.title.value = ""; f.notes.value = "";
+  $("#addDlg").close();
+  if (f.auto.checked && created) openBreakdown(created.id);
+});
+
+document.addEventListener("click", async e => {
+  const b = e.target.closest("[data-break],[data-edit],[data-del],[data-unblock],[data-filter],[data-sug],[data-rm],[data-goto],[data-day]");
+  if (!b) return;
+  const d = b.dataset;
+  if (d.break) openBreakdown(d.break);
+  else if (d.edit) openEdit(d.edit);
+  else if (d.del) { const t = byId(d.del); if (confirm(`確定刪除「${t.title}」${kidsOf(t.id).length ? "和它的子任務" : ""}？`)) tool("delete_task", {task_id: d.del}, `已刪除「${t.title}」`); }
+  else if (d.unblock) tool("update_settings", {blocked_dates: S.settings.blocked_dates.filter(x => x !== d.unblock)}, "已移除不可用日，重新排程完成");
+  else if (d.filter) { filter = d.filter; renderChecks(); }
+  else if (d.sug) ask(d.sug);
+  else if (d.rm !== undefined) {
+    const i = +d.rm;
+    draft.rows.splice(i, 1);
+    draft.rows.forEach(r => r.depends_on = r.depends_on.filter(x => x !== i).map(x => x > i ? x - 1 : x));
+    drawDraft();
+  }
+  else if (d.goto !== undefined && d.goto) gotoTask(d.goto);
+  else if (d.day) selectDay(d.day, b);
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("[data-goto]")) { e.preventDefault(); e.target.click(); }
+});
+function selectDay(day, el) {
+  selected = day;
+  document.querySelectorAll(".day").forEach(x => {
+    x.classList.toggle("sel", x.dataset.day === day);
+    x.setAttribute("aria-pressed", x.dataset.day === day);
+  });
+  el.classList.remove("bounce", "pop"); void el.offsetWidth; el.classList.add("pop");
+  renderDetail(true);
+}
+function gotoTask(id) {
+  const t = byId(id); if (!t) return;
+  location.hash = "tasks";
+  show("tasks");
+  const el = document.getElementById(`task-${t.parent || t.id}`); if (!el) return;
+  requestAnimationFrame(() => {
+    el.scrollIntoView({behavior: motionReduced() ? "auto" : "smooth", block: "center"});
+    el.classList.remove("flash"); void el.offsetWidth; el.classList.add("flash");
+  });
+}
+document.addEventListener("change", e => {
+  if (e.target.dataset.done) tool("update_task", {task_id: e.target.dataset.done, done: e.target.checked}, e.target.checked ? "又完成一件，辛苦了。" : "已改回未完成");
+  if (e.target.dataset.f && draft) {
+    const r = draft.rows[+e.target.dataset.i];
+    r[e.target.dataset.f] = e.target.dataset.f === "hours" ? +e.target.value : e.target.value;
+  }
+});
+
+$("#prevW").onclick = () => goWeek(add(weekStart, -7));
+$("#nextW").onclick = () => goWeek(add(weekStart, 7));
+$("#thisW").onclick = () => { selected = null; goWeek(monday(S.schedule.today)); };
+
+$("#setForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const f = e.target, prevToday = S.schedule.today;
+  const ok = await tool("update_settings", {weekday_hours: +f.weekday_hours.value, weekend_hours: +f.weekend_hours.value,
+    max_task_hours_per_day: +f.max_task_hours_per_day.value, today: f.today.value}, "條件已更新，重新排程完成");
+  if (ok && S.schedule.today !== prevToday) { selected = null; goWeek(monday(S.schedule.today)); }
+});
+$("#realToday").onclick = async () => { if (await tool("update_settings", {today: ""}, "已回到真實的今天")) { selected = null; goWeek(monday(S.schedule.today)); } };
+$("#blockAdd").onclick = () => {
+  const v = $("#blockIn").value;
+  if (!v) return toast("請先選一個日期", true);
+  tool("update_settings", {blocked_dates: [...S.settings.blocked_dates, v]}, `${md(v)} 設為不可用，已重新排程`);
+};
+
+$("#editForm").addEventListener("submit", e => {
+  if (e.submitter?.value !== "save") return;
+  const f = e.target, t = byId(editing), isSub = !!t.parent;
+  const args = {task_id: editing, title: f.title.value, due: f.due.value, notes: f.notes.value, done: f.done.checked,
+    depends_on: [...$("#depList").querySelectorAll("input:checked")].map(i => i.value)};
+  if (isSub) args.hours = +f.hours_sub.value;
+  else Object.assign(args, {kind: f.kind.value, hours: +f.hours.value, start_time: f.start_time.value, end_time: f.end_time.value});
+  tool("update_task", args, `已更新「${args.title}」並重新排程`);
+});
+
+$("#breakCancel").onclick = () => $("#breakDlg").close();
+$("#breakRetry").onclick = () => openBreakdown(draft.taskId);
+$("#breakAddRow").onclick = () => {
+  const last = draft.rows.length - 1;
+  draft.rows.push({title: "新的步驟", hours: 1, due: draft.rows[last]?.due || byId(draft.taskId).due, depends_on: last >= 0 ? [last] : []});
+  drawDraft();
+};
+$("#breakApply").onclick = async () => {
+  const rows = draft.rows.filter(r => r.title.trim());
+  if (!rows.length) return toast("至少要有一個步驟", true);
+  if (await tool("set_subtasks", {parent_id: draft.taskId, subtasks: rows}, "已拆解完成，並排進每週規劃")) $("#breakDlg").close();
+};
+
+$("#askForm").addEventListener("submit", e => {
+  e.preventDefault();
+  const v = $("#askIn").value.trim(); $("#askIn").value = ""; ask(v);
+});
+$("#motionBtn").onclick = () => {
+  const next = motionReduced() ? "full" : "reduce";
+  document.documentElement.dataset.motion = next;
+  try { localStorage.setItem("motion", next); } catch (e) {}
+  syncMotionBtn();
+};
+syncMotionBtn();
+
+show(location.hash.slice(1));
+load().catch(() => toast("讀取資料失敗，請確認 planner_web.py 正在執行", true));
+</script>
+</body>
+</html>

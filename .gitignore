@@ -1,0 +1,19 @@
+# Secrets: never commit real keys (copy .env.example to .env instead)
+.env
+.env.*
+!.env.example
+
+# Python
+.venv*/
+venv/
+__pycache__/
+*.pyc
+
+# Personal data written while running
+task_planner/planner_data.json
+task_planner_s1/s1_log.jsonl
+*.log
+
+# Editors / OS
+.DS_Store
+Thumbs.db
