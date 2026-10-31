@@ -49,12 +49,21 @@ SYSTEM_PROMPT = ("你是「小日子任務簿」的任務規劃助理，協助�
                  "所有中文都直接寫出中文字，絕對不要使用 \\uXXXX 跳脫；任務名稱要和使用者說的或清單上的完全一致。"
                  "日期一律用 YYYY-MM-DD，並以「日曆對照」為準，不要自己推算星期幾。")
 TIMETABLE_PROMPT = (
-    "這是一張大學課表的圖片或截圖。請先讀出每一節的時間，填在 period_times（例如 \"1\":\"08:10-09:00\"）；"
-    "圖上沒有寫節次時間就給空物件。再列出每一門課：title（課名，逐字照抄）、weekday（1～7 代表星期一～星期日，看它在哪一欄）、"
-    "periods（這門課的格子從哪一節延伸到哪一節，把涵蓋的每一節都列出來，例如跨第 3、4 節就是 [3,4]）、place（教室，沒有就空字串）。"
-    "如果圖上直接寫的是時間而不是節次，periods 給空陣列，改填 start、end（HH:MM）。"
+    "這是一張大學課表的圖片或截圖。表格的欄是星期，列是節次。\n"
+    "第一步：讀出最左邊每一列的節次名稱和時間，依由上到下的順序填在 period_times。"
+    "節次名稱照圖上寫的（可能是 1、2、3，也可能是 D1、D2、DN、D5、E0 之類），時間寫成 HH:MM-HH:MM；圖上沒寫時間就給空物件。\n"
+    "第二步：一欄一欄讀（先讀完星期一整欄，再讀星期二……），找出每一個有課的格子。注意：\n"
+    "- 一個格子（或上下合併的一大格）就是一門課。格子裡常有好幾行：中文課名、英文課名、必修/選修/課、老師、教室，"
+    "這些都屬於同一門課，不要拆成好幾門；英文課名不要另外列成一門。\n"
+    "- title 用中文課名，逐字照抄；沒有中文才用英文。\n"
+    "- place 是格子裡的教室代碼（例如 BS440、LM503）。表格標題或上方的班級名稱、班級代碼不是教室，不要拿來填。\n"
+    "- periods 是這個格子從上緣到下緣涵蓋的每一節，用 period_times 裡的節次名稱，例如 [\"D2\",\"D3\",\"D4\"]。"
+    "合併的格子通常跨 2～4 節，請對照左邊的節次線仔細看格子的上下邊界。\n"
+    "- weekday 用 1～7 代表星期一～星期日，依格子所在的欄決定。\n"
+    "如果圖上直接寫時間而不是節次，periods 給空陣列，改填 start、end（HH:MM）。"
     "所有中文直接寫出中文字，不要用 \\uXXXX 跳脫。\n"
-    '只輸出 JSON：{"period_times":{"1":"08:10-09:00"},"classes":[{"title":"...","weekday":1,"periods":[3,4],"start":"","end":"","place":"..."}]}'
+    '只輸出 JSON：{"period_times":{"D1":"08:10-09:00","D2":"09:10-10:00"},'
+    '"classes":[{"title":"...","weekday":1,"periods":["D2","D3"],"start":"","end":"","place":"..."}]}'
 )
 BREAKDOWN_PROMPT = (
     "{context}\n\n請把任務 [{id}]「{title}」（{kind}，截止 {due}，預估 {hours} 小時，備註：{notes}）"
@@ -203,7 +212,15 @@ async def ask_json(feature: str, prompt: str, history: list[dict[str, str]] | No
                                                            max_tokens=MAX_TOKENS)
             raw = completion.choices[0].message.content or ""
         except Exception as exc:
-            raw, data, error = "", None, f"LLM 呼叫失敗：{type(exc).__name__}: {exc}"
+            response = getattr(exc, "response", None)
+            text = f"{exc} {getattr(exc, 'body', '') or ''} {getattr(response, 'text', '') if response is not None else ''}"
+            if "4006" in text or "daily free allocation" in text:
+                error = "今天的 Cloudflare 免費額度（每天 10,000 neurons）已經用完，明天會重置；或到 Cloudflare 升級 Workers Paid 方案。"
+            elif getattr(exc, "status_code", None) == 429:
+                error = "Cloudflare 回報請求太頻繁（429），請稍等一下再試。"
+            else:
+                error = f"LLM 呼叫失敗：{type(exc).__name__}: {text}"
+            raw, data = "", None
             break
         data, error = parse_json(raw)
         if not error:

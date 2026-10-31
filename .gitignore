@@ -14,6 +14,9 @@ task_planner/planner_data.json
 task_planner_s1/s1_log.jsonl
 *.log
 
+# Presentation drafts stay local
+docs/*.pdf
+
 # Editors / OS
 .DS_Store
 Thumbs.db

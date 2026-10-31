@@ -1233,13 +1233,16 @@ async function ask(text) {
 
 /* ---------- timetable import: a vision model reads the photo, the user confirms before anything is saved ---------- */
 let tt = null;
-function shrinkImage(file, maxSide = 1600) {
+/* small screenshots are enlarged (up to 3×) so the model gets enough pixels for tiny cell text; big photos are capped */
+function shrinkImage(file, target = 1800, maxSide = 2200) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file), img = new Image();
     img.onload = () => {
-      const k = Math.min(1, maxSide / Math.max(img.width, img.height)), c = document.createElement("canvas");
+      const long = Math.max(img.width, img.height), k = Math.min(3, Math.max(target, Math.min(long, maxSide)) / long);
+      const c = document.createElement("canvas");
       c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
       const g = c.getContext("2d");
+      g.imageSmoothingQuality = "high";
       g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
       URL.revokeObjectURL(url);
       resolve(c.toDataURL("image/jpeg", 0.9));
@@ -1260,17 +1263,17 @@ async function importTimetable(file) {
     if (!image.startsWith("data:")) throw new Error("讀不到這張圖片，請換一張 PNG 或 JPG");
     const r = await (await fetch("/api/timetable", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({image})})).json();
     if (!r.ok) { $("#ttBody").innerHTML = `<p>辨識失敗：${esc(r.error)}</p>${rawBlock(r.raw)}`; return; }
-    const periods = {};
+    // period names may be 1, 2, 3 or D1, DN, E0 …; keep them in the top-to-bottom order the model listed
+    const periods = {}, P = [];
     for (const [k, v] of Object.entries(r.data.period_times || {})) {
-      const range = timeRange(v);
-      if (range && /^\d+$/.test(k)) periods[+k] = range;
+      const range = timeRange(v), key = String(k).trim().toUpperCase();
+      if (range && key && !periods[key]) { periods[key] = range; P.push(key); }
     }
-    const P = Object.keys(periods).map(Number).sort((a, b) => a - b);
     const rows = list(r.data.classes).filter(c => c.title).map(c => {
-      const ps = (Array.isArray(c.periods) ? c.periods : []).map(Number).filter(p => periods[p]);
-      const p1 = ps.length ? Math.min(...ps) : P[0] ?? null;
+      const idx = (Array.isArray(c.periods) ? c.periods : []).map(p => P.indexOf(String(p).trim().toUpperCase())).filter(i => i >= 0);
+      const p1 = idx.length ? P[Math.min(...idx)] : P[0] ?? null;
       return {title: String(c.title).trim(), weekday: Math.min(7, Math.max(1, +c.weekday || 1)), place: String(c.place ?? "").trim(),
-        p1, p2: ps.length ? Math.max(...ps) : p1, start: hhmm(c.start), end: hhmm(c.end)};
+        p1, p2: idx.length ? P[Math.max(...idx)] : p1, start: hhmm(c.start), end: hhmm(c.end)};
     });
     tt = {periods, P, rows, raw: r.raw, latency: r.latency_s};
     drawTT();
@@ -1278,7 +1281,8 @@ async function importTimetable(file) {
 }
 function drawTT() {
   const {P, periods} = tt, byPeriod = P.length > 0;
-  const popt = (sel, end) => P.map(p => `<option value="${p}" ${p === sel ? "selected" : ""}>第${p}節 ${periods[p][end ? 1 : 0]}</option>`).join("");
+  const label = p => /^\d+$/.test(p) ? `第${p}節` : p;
+  const popt = (sel, end) => P.map(p => `<option value="${esc(p)}" ${p === sel ? "selected" : ""}>${esc(label(p))} ${periods[p][end ? 1 : 0]}</option>`).join("");
   const wopt = sel => [1, 2, 3, 4, 5, 6, 7].map(w => `<option value="${w}" ${w === sel ? "selected" : ""}>星期${"一二三四五六日"[w - 1]}</option>`).join("");
   $("#ttBody").innerHTML = tt.rows.length ? `<p style="margin:0;font-size:.88rem"><span class="chip lv-info">AI 辨識 · ${tt.latency} 秒</span> 找到 ${tt.rows.length} 門課。
       AI 常把<b>跨好幾節的課</b>看錯，請對照上面的圖確認星期和${byPeriod ? "節次" : "時間"}再加入。</p>
@@ -1309,7 +1313,8 @@ $("#ttApply").onclick = () => {
   if (!byPeriod && rows.some(r => !r.start || !r.end)) return toast("有課還沒填開始和結束時間", true);
   if ($("#ttReplace").checked) S.classes = [];
   for (const r of rows) {
-    const [start, end] = byPeriod ? [tt.periods[Math.min(r.p1, r.p2)][0], tt.periods[Math.max(r.p1, r.p2)][1]] : [r.start, r.end];
+    const [a, b] = [tt.P.indexOf(r.p1), tt.P.indexOf(r.p2)].sort((x, y) => x - y);
+    const [start, end] = byPeriod ? [tt.periods[tt.P[a]][0], tt.periods[tt.P[b]][1]] : [r.start, r.end];
     S.classes.push({id: nextId(S.classes, "c"), title: r.title.trim(), weekday: r.weekday, start, end, place: r.place.trim()});
   }
   $("#ttDlg").close();
@@ -1484,8 +1489,8 @@ document.addEventListener("change", e => {
   }
   if (e.target.dataset.tt && tt) {
     const r = tt.rows[+e.target.dataset.i], f = e.target.dataset.tt;
-    r[f] = ["weekday", "p1", "p2"].includes(f) ? +e.target.value : e.target.value;
-    if (f === "p1" && r.p2 < r.p1) { r.p2 = r.p1; drawTT(); }
+    r[f] = f === "weekday" ? +e.target.value : e.target.value;
+    if (f === "p1" && tt.P.indexOf(r.p2) < tt.P.indexOf(r.p1)) { r.p2 = r.p1; drawTT(); }
   }
   if (e.target.dataset.f && draft) {
     const r = draft.rows[+e.target.dataset.i];

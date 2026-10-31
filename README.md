@@ -14,13 +14,18 @@ AI 會拆解步驟、在空檔排出每週／每月計畫，並檢查截止日�
 
 各自的細節請看資料夾裡的 README。目前課表、活動、圖片匯入課表和月檢視只在 System 1 有，System 2 之後會補上。
 
+## 事前準備
+
+- 這個 repo 是 **Private**：請先請 repo 擁有者在 *Settings → Collaborators* 邀請你的 GitHub 帳號，接受邀請後才能下載。
+- **Python 3.10**：從 [python.org](https://www.python.org/downloads/) 安裝，安裝時勾選「Add Python to PATH」。
+- **Git**：從 [git-scm.com](https://git-scm.com/) 安裝。
+- VS Code（選用，有的話比較方便）。
+
 ## 安裝
 
-需要 **Python 3.10 以上**（建議 3.10）。
-
 ```powershell
-git clone <這個 repo 的網址>
-cd <資料夾名稱>
+git clone https://github.com/Cathy-Hsu/AI-Integration-project.git
+cd AI-Integration-project
 
 # 建立並啟用虛擬環境
 py -3.10 -m venv .venv_mcp
@@ -61,6 +66,17 @@ python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
 在 VS Code 裡也可以打開這兩個 `.py` 檔直接按 ▶ 執行（先在右下角選 `.venv_mcp` 的 Python）。
 停止伺服器：在終端機按 `Ctrl+C`。修改 `.py` 檔後要重新執行才會生效。
 
+## 常見問題
+
+| 狀況 | 解法 |
+|---|---|
+| `activate` 時出現「因為這個系統上已停用指令碼執行」 | 先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`，再重新 activate |
+| `py` 指令找不到 | Python 沒裝好或沒勾 PATH，重新安裝 Python 3.10 |
+| 網頁顯示「尚未設定 AI 金鑰」 | `.env` 要放在專案最外層，檔名不能變成 `.env.txt` |
+| 「今天的 Cloudflare 免費額度已經用完」 | 每個帳號每天有上限，隔天會重置 |
+| 在 VS Code 按 ▶ 卻說找不到套件 | 右下角的 Python 直譯器要選 `.venv_mcp` 那一個 |
+| 用 macOS | 建立環境改用 `python3.10 -m venv .venv_mcp`，啟用改用 `source .venv_mcp/bin/activate` |
+
 ## 資料存在哪裡
 
 | | System 1 | System 2 |
@@ -68,7 +84,7 @@ python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
 | 任務、課表、設定 | 瀏覽器的 localStorage（換瀏覽器就看不到） | `task_planner/planner_data.json` |
 | AI 呼叫紀錄 | `task_planner_s1/s1_log.jsonl` | 終端機輸出 |
 
-兩個資料檔都只存在你自己的電腦，已排除在 Git 之外。
+兩個資料檔都只存在你自己的電腦，已排除在 Git 之外。每個人用自己的金鑰，資料和 AI 費用都各自獨立，不會互相影響。
 
 ## 專案結構
 
