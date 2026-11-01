@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FAF6F1">
-<title>任務簿 System 1</title>
+<title>Bloomly</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500&family=Noto+Serif+TC:wght@400;600&display=swap" rel="stylesheet">
@@ -385,7 +385,7 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
 <header class="top">
   <div class="in">
     <span class="logo" id="logo"></span>
-    <h1>小日子任務簿<span class="sys">System 1</span></h1>
+    <h1>Bloomly</h1>
     <span class="badge" id="todayBadge">今天 —</span>
   </div>
 </header>
@@ -513,7 +513,7 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
         </div>
         <p class="hint" style="margin-top:-6px">整天不能排任務的日子（旅行、生病）請到「行事曆 › 課表與活動」新增。</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn pink" type="submit">套用並請 AI 重新排程</button>
+          <button class="btn pink" type="submit">套用</button>
           <button class="btn sm" type="button" id="realToday">回到真實今天</button>
         </div>
       </form>
@@ -521,8 +521,8 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
 
     <div class="card hero">
       <div id="heroArt" role="img" aria-label="花瓶裡插著幾朵盛開的花"></div>
-      <h3>小日子任務簿 · System 1</h3>
-      <p>期中原型：拆解、排程、檢查都交給 LLM 直接判斷，<br>沒有 MCP 工具，也沒有程式驗證。<br>每次呼叫都記錄在 <code>s1_log.jsonl</code>。</p>
+      <h3>Bloomly</h3>
+      <p>每件事都有它的花期，<br>我們幫你在花期內完成。</p>
       <div class="bar">
         <span class="badge" id="aiBadge"><span class="dot"></span>連線中…</span>
         <button class="btn sm" id="motionBtn" type="button" aria-pressed="false">減少動態效果：關</button>
@@ -614,7 +614,7 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
     <label class="check"><input type="checkbox" name="done">已完成</label>
     <div class="dlg-foot">
       <button class="btn" value="cancel" formnovalidate>取消</button>
-      <button class="btn pink" value="save">儲存並重新排程</button>
+      <button class="btn pink" value="save">儲存</button>
     </div>
   </form>
 </dialog>
@@ -792,6 +792,7 @@ function show(p) {
   document.querySelectorAll(".tab").forEach(t => t.dataset.tab === p ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   window.scrollTo(0, 0);
   if (p === "cal") { renderCal(true); loadRange(); }
+  if (p === "checks" && AI) runCheck();
   if (p === "chat") {
     $("#chat").scrollTop = $("#chat").scrollHeight;
     if (matchMedia("(pointer: fine)").matches) $("#askIn").focus({preventScroll: true});  // don't pop the phone keyboard
@@ -819,9 +820,10 @@ function setBusy(key, on) {
   renderHeader();
 }
 const planBusy = ws => inflight.has(`plan:${ws}:${S.rev}`);
+/* without force, only weeks that were never planned call the AI; stale or failed ones wait for the button */
 async function loadPlan(ws, force = false) {
   const p = S.plans[ws], key = `plan:${ws}:${S.rev}`;
-  if ((!force && p && p.rev === S.rev && !p.error) || inflight.has(key)) return;
+  if ((!force && p) || inflight.has(key)) return;
   const rev = S.rev;
   setBusy(key, true);
   renderCal(false);
@@ -853,13 +855,18 @@ function rangeWeeks() {
   return out;
 }
 function loadRange(force = false) { if (AI) rangeWeeks().forEach(ws => loadPlan(ws, force)); }
-function recompute() { loadRange(); if (AI) loadPlan(monday(today())); runCheck(); }  // today's week feeds the "today" card
-/* any change to tasks, schedule or settings makes every AI result stale, then asks the AI again */
+/* the 重新排程 button: the weeks on screen plus today's week, which feeds the "today" card */
+function replan() {
+  loadRange(true);
+  const tw = monday(today());
+  if (AI && !rangeWeeks().includes(tw) && S.plans[tw]?.rev !== S.rev) loadPlan(tw, true);
+}
+/* any change to tasks, schedule or settings marks every AI result stale; the AI is only asked again
+   when the user presses 重新排程 / 重新檢查 (or opens the check page), to save the daily quota */
 function changed(msg) {
   S.rev++;
   save(); render();
   if (msg) toast(msg);
-  if (AI) recompute();
 }
 
 /* ---------- render ---------- */
@@ -1020,6 +1027,7 @@ function renderToday() {
   $("#todayCard").innerHTML = `<div class="card-head"><h2><span class="orn">${ORN()}</span>今天 ${md(td)}（星期${WD[D(td).getDay()]}）</h2>
       <a class="allbtn" href="#cal" data-todaycal>看行事曆 ›</a></div>
     ${fixed.length || work.length ? `<ul class="agenda">${fixed.join("")}${work.join("")}</ul>` : `<p class="none">${status}</p>`}
+    ${AI && p && p.rev !== S.rev ? `<p class="aistat stale"><span>任務或行程已變更，今天的安排可能過期</span><button class="btn sm" type="button" data-redo="排程">重新排程</button></p>` : ""}
     ${next ? `<p class="next">✿ 最近的截止：<b>${esc(next.title)}</b>　${md(next.due)}（${left === 0 ? "今天" : `剩 ${left} 天`}）</p>` : ""}`;
 }
 function renderFixed() {
@@ -1144,7 +1152,7 @@ function applyBreakdown() {
   });
   parent.hours = rows.reduce((s, r) => s + (+r.hours || 0), 0);
   $("#breakDlg").close();
-  changed("已拆解完成，AI 正在重新排程");
+  changed("已拆解完成，按「重新排程」更新計畫");
 }
 
 /* ---------- edit dialog ---------- */
@@ -1226,7 +1234,7 @@ async function ask(text) {
     if (!r.ok) { addMsg("bot", `${esc(r.error)}${rawBlock(r.raw)}`, null, r.latency_s); return; }
     const applied = applyChanges(r.data);
     addMsg("bot", md2html(r.data.reply || "（沒有回覆）"), applied, r.latency_s);
-    if (applied.some(a => a.ok)) changed("已依 AI 的判斷登記，重新排程中");
+    if (applied.some(a => a.ok)) changed("已依 AI 的判斷登記，按「重新排程」更新計畫");
   } catch (e) { wait.remove(); addMsg("bot", "連線好像中斷了，請確認 s1_web.py 還在執行。"); }
   finally { chatting = false; }
 }
@@ -1319,7 +1327,7 @@ $("#ttApply").onclick = () => {
   }
   $("#ttDlg").close();
   fixTab = "class";
-  changed(`已從圖片加入 ${rows.length} 門課，AI 正在重新排程`);
+  changed(`已從圖片加入 ${rows.length} 門課，按「重新排程」更新計畫`);
 };
 
 /* ---------- toast & motion ---------- */
@@ -1351,7 +1359,7 @@ $("#chatAv").innerHTML = AVATAR();
 document.querySelectorAll("[data-art]").forEach(el => el.innerHTML = ART[el.dataset.art]());
 $("#heroArt").innerHTML = HERO();
 $("#sugs").innerHTML = SUGS.map(s => `<button class="btn sm" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join("");
-addMsg("bot", "你好，我是花語助理（System 1）。可以直接跟我說：<br>・有截止日的事：「12/5 要交資料庫作業」<br>・固定時段的活動：「下週三晚上 7 點到 9 點有讀書會」<br>・每週的課：「每週二 13:10 到 15:00 有英文課」<br>我會幫你登記，再重新安排。");
+addMsg("bot", "你好，我是花語助理。可以直接跟我說：<br>・有截止日的事：「12/5 要交資料庫作業」<br>・固定時段的活動：「下週三晚上 7 點到 9 點有讀書會」<br>・每週的課：「每週二 13:10 到 15:00 有英文課」<br>我會幫你登記，之後到行事曆按「重新排程」就會更新計畫。");
 
 $("#addOpen").onclick = () => $("#addDlg").showModal();
 $("#addCancel").onclick = () => $("#addDlg").close();
@@ -1366,7 +1374,7 @@ $("#addForm").addEventListener("submit", e => {
   S.tasks.push(t);
   f.title.value = ""; f.notes.value = "";
   $("#addDlg").close();
-  changed(`已新增「${t.title}」，AI 正在重新排程`);
+  changed(`已新增「${t.title}」，按「重新排程」更新計畫`);
   if (f.auto.checked && AI) openBreakdown(t.id);
 });
 
@@ -1398,7 +1406,7 @@ $("#fixForm").addEventListener("submit", e => {
     if (!blocked.includes(f.date.value)) S.settings.blocked_dates = [...blocked, f.date.value];
     fixTab = "off";
     $("#fixDlg").close();
-    return changed(`${md(f.date.value)} 設為整天不可用，AI 正在重新排程`);
+    return changed(`${md(f.date.value)} 設為整天不可用，按「重新排程」更新計畫`);
   }
   if (type === "class") {
     S.classes.push({id: nextId(S.classes, "c"), title, weekday: +f.weekday.value, start: f.start.value, end: f.end.value, place: f.notes.value.trim()});
@@ -1412,7 +1420,7 @@ $("#fixForm").addEventListener("submit", e => {
   }
   f.title.value = ""; f.notes.value = "";
   $("#fixDlg").close();
-  changed(`已加入「${title}」，AI 正在重新排程`);
+  changed(`已加入「${title}」，按「重新排程」更新計畫`);
 });
 
 document.addEventListener("click", e => {
@@ -1441,7 +1449,7 @@ document.addEventListener("click", e => {
   else if (d.unblock) { S.settings.blocked_dates = (S.settings.blocked_dates || []).filter(x => x !== d.unblock); changed(`已移除 ${md(d.unblock)} 的不可用日`); }
   else if (d.filter) { filter = filter === d.filter ? "all" : d.filter; renderChecks(); }
   else if (d.sug) ask(d.sug);
-  else if (d.redo) d.redo === "排程" ? loadRange(true) : runCheck(true);
+  else if (d.redo) d.redo === "排程" ? replan() : runCheck(true);
   else if (d.view) {
     view = d.view;
     try { localStorage.setItem("s1_view", view); } catch (e) {}
@@ -1508,7 +1516,7 @@ $("#setForm").addEventListener("submit", e => {
   Object.assign(S.settings, {weekday_hours: +f.weekday_hours.value, weekend_hours: +f.weekend_hours.value,
     max_task_hours_per_day: +f.max_task_hours_per_day.value, today: f.today.value});
   if (today() !== prevToday) selected = today();
-  changed("條件已更新，AI 正在重新排程");
+  changed("條件已更新，按「重新排程」更新計畫");
 });
 $("#realToday").onclick = () => { S.settings.today = ""; selected = today(); changed("已回到真實的今天"); };
 $("#resetData").onclick = () => {
@@ -1523,7 +1531,7 @@ $("#editForm").addEventListener("submit", e => {
   Object.assign(t, {title: f.title.value.trim() || t.title, due: f.due.value, hours: +f.hours.value || 0, notes: f.notes.value, done: f.done.checked,
     depends_on: [...$("#depList").querySelectorAll("input:checked")].map(i => i.value)});
   if (t.done) kidsOf(t.id).forEach(k => k.done = true);
-  changed(`已更新「${t.title}」，AI 正在重新排程`);
+  changed(`已更新「${t.title}」，按「重新排程」更新計畫`);
 });
 
 $("#breakCancel").onclick = () => $("#breakDlg").close();
@@ -1559,7 +1567,7 @@ fetch("/api/status").then(r => r.json()).then(s => {
   AI = s.ai;
   $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI：${esc(s.model.split("/").pop())}` : `<span class="dot"></span>未設定 AI 金鑰`;
   render();
-  if (AI) recompute();
+  if (AI) { loadRange(); loadPlan(monday(today())); if (page === "checks") runCheck(); }  // only fills in what was never computed
 }).catch(() => toast("連不到伺服器，請確認 s1_web.py 正在執行", true));
 </script>
 </body>

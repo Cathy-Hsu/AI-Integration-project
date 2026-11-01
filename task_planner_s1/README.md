@@ -47,7 +47,7 @@ cd "C:\輔大\大三\AI System Integration Project"
 | 拆解任務 | 把任務清單和要拆的任務放進 prompt，要求回傳 `{"steps":[{title,hours,due,depends_on}]}` | `POST /api/breakdown` |
 | 每週／每月規劃 | 要求 LLM 排出某週一到週日每天要做哪些任務 `{"days":[{date,weekday,free_hours,items}]}`；月檢視就是對該月每一週各呼叫一次 | `POST /api/plan` |
 | 截止／依賴／衝突檢查 | 要求 LLM 自己判斷並列出 `{"issues":[{level,category,task_id,message}]}` | `POST /api/check` |
-| 修改條件後重排 | 設定頁或聊天修改後，前端再叫 LLM 重新排程、重新檢查；聊天時 LLM 回傳 `task_changes` / `settings_changes`，前端照單全收 | `POST /api/chat` |
+| 修改條件後重排 | 設定頁或聊天修改後，結果標成「可能過期」，使用者按「重新排程」或打開檢查頁時才再叫 LLM（省每天的免費額度）；聊天時 LLM 回傳 `task_changes` / `settings_changes`，前端照單全收 | `POST /api/chat` |
 
 ## 架構
 
