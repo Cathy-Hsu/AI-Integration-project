@@ -40,6 +40,7 @@ LOG_PATH = ROOT / "s1_log.jsonl"
 HISTORY_MESSAGES = 6  # chat only sends the last few messages; older context is silently dropped
 TEMPERATURE = 0.2
 MAX_TOKENS = 3000  # Workers AI's default output limit is short enough to cut a weekly-plan JSON in half
+MIN_SLOT = 30  # 小於 30 分鐘的空檔不拿來排工作
 CALENDAR_DAYS = 42  # date/weekday lookup table given to the model so it never has to compute weekdays
 KINDS = {"report": "報告", "exam": "考試", "event": "活動", "other": "其他"}
 WEEKDAYS = "一二三四五六日"
@@ -73,15 +74,19 @@ BREAKDOWN_PROMPT = (
     '輸出格式：{{"steps":[{{"title":"...","hours":2,"due":"YYYY-MM-DD","depends_on":[]}}]}}'
 )
 PLAN_PROMPT = (
-    "{context}\n\n請排出這 7 天每天要做哪些【任務清單】的工作：{days}。days 陣列要剛好 7 項，依序對應這 7 個日期。"
-    "未完成的任務如果有子任務，就以子任務為單位安排。"
-    "課表、活動、考試是固定行程，不要放進 items；但有活動或考試的那天，可用時數要扣掉它的時數（課表時間已經不算在可用時數裡）。"
-    "把每個未完成任務的時數，平均分散到「今天到它的截止日」之間的可用日子，這 7 天裡分到的部分都要排出來；"
-    "只要這 7 天在某個未完成任務的截止日之前，就不應該整週都是空的。今天以前的日子 items 給空陣列；依賴的任務要先做；"
-    "每天所有工作加起來不能超過那天的可用時數，同一任務每天不能超過上限；不可用日期不要排。"
-    "free_hours 是那天扣掉活動、考試之後的可用時數（不可用日期為 0）。\n"
-    '輸出格式：{{"days":[{{"date":"YYYY-MM-DD","weekday":"一","free_hours":3,'
-    '"items":[{{"task_id":"t1","title":"...","hours":2}}]}}],"summary":"一句話總結"}}'
+    "今天是 {today}。請把下面的工作排進這 7 天的空檔。\n"
+    "【要做的工作】（剩餘時數；有子任務的只列子任務）\n{work}\n"
+    "【這 7 天的空檔】（已經扣掉課表、活動、考試和睡覺時間）\n{days}\n"
+    "規則：\n"
+    "1. 每段工作的 start、end 必須完全落在那天列出的某一個空檔內；同一天的工作不可以重疊。\n"
+    "2. 每天所有段落加起來的時數，絕對不能超過那天的「最多」（例如最多 3 小時，就只能排 19:00-21:00 加 21:00-22:00 這樣合計 3 小時）；"
+    "同一個工作每天最多 {per_task} 小時；每段至少 0.5 小時，用整點或半點。\n"
+    "3. 截止日之後不要再排那個工作；「要先完成」的工作要排在前面。\n"
+    "4. 截止日越早的越優先；把剩餘時數平均分散到截止日之前的可用日子，不要全部擠到最後一天。\n"
+    "5. 「不可用」或「已經過去」的日子 items 給空陣列。\n"
+    "6. 排不完、可能來不及的事寫在 warnings，一句一項，寫工作名稱不要寫 id；沒有就給空陣列。\n"
+    '輸出格式：{{"days":[{{"date":"YYYY-MM-DD","items":[{{"task_id":"t1","start":"19:00","end":"21:00"}}]}}],'
+    '"summary":"一句話總結這週的重點","warnings":[]}}'
 )
 CHECK_PROMPT = (
     "{context}\n\n請檢查所有未完成任務與固定行程，找出：\n"
@@ -126,6 +131,222 @@ if os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN"):
                       api_key=os.getenv("CLOUDFLARE_API_TOKEN"))
 chat_history: list[dict[str, str]] = []
 
+
+# ---------- 時間與空檔（純程式計算） ----------
+
+def to_min(t: Any) -> int | None:
+    m = re.match(r"^\s*(\d{1,2})[:：](\d{2})", str(t or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def hhmm(m: int) -> str:
+    return f"{m // 60:02d}:{m % 60:02d}"
+
+
+def to_date(s: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(s))
+    except ValueError:
+        return None
+
+
+def md(d: date) -> str:
+    return f"{d.month}/{d.day}"
+
+
+def wd(d: date) -> str:
+    return WEEKDAYS[d.weekday()]
+
+
+class Data:
+    """把前端送來的整包資料整理成方便計算的樣子。"""
+
+    def __init__(self, body: dict[str, Any]):
+        self.today = to_date(body.get("today")) or date.today()
+        self.s = body.get("settings") or {}
+        self.tasks = [t for t in body.get("tasks") or [] if isinstance(t, dict) and t.get("id")]
+        self.by_id = {t["id"]: t for t in self.tasks}
+        self.events = [e for e in body.get("events") or [] if isinstance(e, dict)]
+        self.classes = [c for c in body.get("classes") or [] if isinstance(c, dict)]
+        self.blocked = set(self.s.get("blocked_dates") or [])
+        self.day_start = to_min(self.s.get("day_start")) or 9 * 60
+        self.day_end = to_min(self.s.get("day_end")) or 23 * 60
+        self.per_task = float(self.s.get("max_task_hours_per_day") or 3)
+
+    def kids(self, tid: str) -> list[dict]:
+        return [t for t in self.tasks if t.get("parent") == tid]
+
+    def name(self, t: dict) -> str:
+        p = self.by_id.get(t.get("parent") or "")
+        return f"{p.get('title', '')} › {t.get('title', '')}" if p else str(t.get("title", ""))
+
+    def remaining(self, t: dict) -> float:
+        """剩餘時數；有子任務的看子任務加總。"""
+        kids = self.kids(t["id"])
+        if kids:
+            return sum(self.remaining(k) for k in kids)
+        if t.get("done"):
+            return 0.0
+        return max(0.0, float(t.get("hours") or 0) - float(t.get("done_hours") or 0))
+
+    def leaves(self) -> list[dict]:
+        """實際要排的工作：沒有子任務的任務（有子任務的就排子任務），且還有剩餘時數。"""
+        return [t for t in self.tasks if not self.kids(t["id"]) and self.remaining(t) > 0]
+
+    def fixed(self, d: date) -> list[tuple[int, int, str]]:
+        out = []
+        for c in self.classes:
+            if int(c.get("weekday") or 0) == d.isoweekday():
+                a, b = to_min(c.get("start")), to_min(c.get("end"))
+                if a is not None and b is not None and b > a:
+                    out.append((a, b, str(c.get("title", ""))))
+        for e in self.events:
+            if e.get("date") == d.isoformat():
+                a, b = to_min(e.get("start")), to_min(e.get("end"))
+                if a is not None and b is not None and b > a:
+                    out.append((a, b, str(e.get("title", ""))))
+        return sorted(out)
+
+    def slots(self, d: date) -> list[tuple[int, int]]:
+        """作息範圍扣掉課表、活動、考試之後的空檔。"""
+        if d.isoformat() in self.blocked:
+            return []
+        out, cur = [], self.day_start
+        for a, b, _ in self.fixed(d):
+            if a > cur:
+                out.append((cur, min(a, self.day_end)))
+            cur = max(cur, b)
+        if self.day_end > cur:
+            out.append((cur, self.day_end))
+        return [(a, b) for a, b in out if b - a >= MIN_SLOT]
+
+    def cap(self, d: date) -> float:
+        """那天最多能排幾小時：設定的上限和實際空檔取小的。"""
+        limit = float(self.s.get("weekend_hours" if d.weekday() >= 5 else "weekday_hours") or 0)
+        return round(min(limit, sum(b - a for a, b in self.slots(d)) / 60), 1)
+
+
+# ---------- 排程 ----------
+
+def plan_prompt(db: Data, start: date, already: dict[str, float]) -> tuple[str, list[date], bool]:
+    days = [start + timedelta(days=i) for i in range(7)]
+    lines = []
+    for t in sorted(db.leaves(), key=lambda t: str(t.get("due") or "9999")):
+        left = round(db.remaining(t) - float(already.get(t["id"]) or 0), 1)
+        if left <= 0:
+            continue
+        due = to_date(t.get("due"))
+        if due and due < start:
+            note = "（已逾期，盡快完成）"
+        elif due and due < db.today:
+            note = "（已逾期）"
+        else:
+            note = ""
+        line = f"- [{t['id']}] {db.name(t)}：剩 {left:g} 小時，截止 {t.get('due') or '未定'}{note}"
+        deps = [f"[{d}]" for d in t.get("depends_on") or [] if d in db.by_id and db.remaining(db.by_id[d]) > 0]
+        if deps:
+            line += f"，要先完成 {'、'.join(deps)}"
+        lines.append(line)
+    day_lines = []
+    for d in days:
+        head = f"- {d.isoformat()}({wd(d)})："
+        if d < db.today:
+            day_lines.append(head + "已經過去")
+        elif not db.slots(d):
+            day_lines.append(head + "不可用")
+        else:
+            day_lines.append(head + f"最多 {db.cap(d):g} 小時；空檔 " + "、".join(f"{hhmm(a)}-{hhmm(b)}" for a, b in db.slots(d)))
+    prompt = PLAN_PROMPT.format(today=f"{db.today.isoformat()}（星期{wd(db.today)}）", work="\n".join(lines) or "（沒有要做的工作）",
+                                days="\n".join(day_lines), per_task=f"{db.per_task:g}")
+    return prompt, days, bool(lines)
+
+
+def take(free: list[list[int]], a: int, b: int) -> None:
+    """從空檔清單挖掉 [a, b)。"""
+    out = []
+    for s, e in free:
+        if b <= s or e <= a:
+            out.append([s, e])
+            continue
+        if s < a:
+            out.append([s, a])
+        if b < e:
+            out.append([b, e])
+    free[:] = [x for x in out if x[1] - x[0] >= MIN_SLOT]
+
+
+def validate_plan(db: Data, days: list[date], data: dict[str, Any]) -> list[dict[str, Any]]:
+    """AI 決定每天做哪些事、先後和大概多久；程式負責讓它一定合法：
+    超過每天上限或同任務上限就縮短，撞到課表或其他段落就挪到最近的空檔，真的放不下才略過（標 bad）。
+    有被程式動過的段落標 fixed，說明原本 AI 怎麼排。"""
+    by_date: dict[str, list] = {}
+    for dd in data.get("days") or []:
+        if isinstance(dd, dict) and isinstance(dd.get("items"), list):
+            by_date.setdefault(str(dd.get("date")), []).extend(i for i in dd["items"] if isinstance(i, dict))
+    leaves = {t["id"] for t in db.leaves()}
+    out = []
+    for d in days:
+        slots = db.slots(d)
+        free = [list(s) for s in slots]
+        budget, per_task, items = db.cap(d) * 60, {}, []
+        for it in sorted(by_date.get(d.isoformat(), []), key=lambda i: to_min(i.get("start")) or 0):
+            tid = str(it.get("task_id") or "")
+            t = db.by_id.get(tid)
+            a, b = to_min(it.get("start")), to_min(it.get("end"))
+            item = {"task_id": tid, "title": db.name(t) if t else str(it.get("title") or tid),
+                    "start": hhmm(a) if a is not None else "", "end": hhmm(b) if b is not None else "",
+                    "hours": round((b - a) / 60, 2) if a is not None and b is not None and b > a else 0}
+            due = to_date(t.get("due")) if t else None
+            if not t:
+                item["bad"] = "清單上沒有這個任務"
+            elif tid not in leaves:
+                item["bad"] = "這個任務已完成或已拆成子任務"
+            elif not item["hours"]:
+                item["bad"] = "時間格式不對"
+            elif d < db.today:
+                item["bad"] = "排在已經過去的日子"
+            elif not slots:
+                item["bad"] = "這天不可用"
+            elif due and d > due:
+                item["bad"] = "排在截止日之後"
+            if "bad" in item:
+                items.append(item)
+                continue
+            want = b - a
+            # 每天上限、同任務上限，取 30 分鐘的倍數
+            allow = min(want, budget, db.per_task * 60 - per_task.get(tid, 0))
+            allow = int(allow // 30 * 30)
+            if allow < 30:
+                item["bad"] = f"超過這天最多 {db.cap(d):g} 小時，程式略過" if budget < 30 else f"同一任務一天超過 {db.per_task:g} 小時，程式略過"
+                items.append(item)
+                continue
+            # 先試 AI 指定的開始時間，不行就找最接近的空檔
+            seg = next((s for s in free if s[0] <= a and a + allow <= s[1]), None)
+            start = a
+            if not seg:
+                fits = [s for s in free if s[1] - s[0] >= 30]
+                if not fits:
+                    item["bad"] = "這天的空檔已經排滿，程式略過"
+                    items.append(item)
+                    continue
+                seg = min(fits, key=lambda s: abs(s[0] - a))
+                start = min(max(a, seg[0]), seg[1] - 30)
+                allow = min(allow, int((seg[1] - start) // 30 * 30))
+            end = start + allow
+            if (start, end) != (a, b):
+                item["fixed"] = f"AI 原本排 {hhmm(a)}–{hhmm(b)}，程式調整成合法的時段"
+            item.update(start=hhmm(start), end=hhmm(end), hours=round(allow / 60, 2))
+            take(free, start, end)
+            budget -= allow
+            per_task[tid] = per_task.get(tid, 0) + allow
+            items.append(item)
+        items.sort(key=lambda i: to_min(i.get("start")) or 0)
+        out.append({"date": d.isoformat(), "free_hours": db.cap(d) if d >= db.today else 0,
+                    "slots": [[hhmm(a), hhmm(b)] for a, b in slots], "items": items})
+    return out
+
+
+# ---------- 原本的 prompt 背景（拆解、檢查、聊天用） ----------
 
 def describe(t: dict[str, Any], by_id: dict[str, dict]) -> str:
     """One task as a prompt line; notes go in verbatim (unescaped)."""
@@ -234,7 +455,8 @@ async def ask_json(feature: str, prompt: str, history: list[dict[str, str]] | No
 
 
 async def index(_: Request) -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html")
+    # 不讓瀏覽器快取，改了 index.html 重新整理就看得到
+    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
 
 
 async def status(_: Request) -> JSONResponse:
@@ -254,10 +476,24 @@ async def breakdown(request: Request) -> JSONResponse:
 
 async def plan(request: Request) -> JSONResponse:
     body = await request.json()
-    start = date.fromisoformat(body["week_start"])
-    days = "、".join(f"{d.isoformat()}(星期{WEEKDAYS[d.weekday()]})" for d in (start + timedelta(days=i) for i in range(7)))
-    prompt = PLAN_PROMPT.format(context=context(body), days=days)
-    return JSONResponse(await ask_json("weekly_plan", prompt))
+    db = Data(body)
+    start = to_date(body.get("week_start"))
+    if not start:
+        return JSONResponse({"ok": False, "error": "缺少 week_start"}, status_code=400)
+    already = {str(k): float(v or 0) for k, v in (body.get("already") or {}).items()}
+    prompt, days, has_work = plan_prompt(db, start, already)
+    if not has_work or all(d < db.today or not db.slots(d) for d in days):
+        # 沒有工作要排或整週都不能排，就不用叫 AI
+        return JSONResponse({"ok": True, "days": validate_plan(db, days, {}), "summary": "這週沒有需要安排的工作。",
+                             "warnings": [], "raw": "", "latency_s": 0, "skipped": True})
+    result = await ask_json("weekly_plan", prompt)
+    if not result["ok"]:
+        return JSONResponse(result)
+    data = result["data"]
+    warnings = [str(w) for w in data.get("warnings") or [] if w] if isinstance(data.get("warnings"), list) else []
+    return JSONResponse({"ok": True, "days": validate_plan(db, days, data), "summary": str(data.get("summary") or ""),
+                         "warnings": warnings, "raw": result["raw"], "latency_s": result["latency_s"],
+                         "tokens": result.get("tokens")})
 
 
 async def check(request: Request) -> JSONResponse:
