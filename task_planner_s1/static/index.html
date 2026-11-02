@@ -286,6 +286,28 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 /* "today" card on the tasks page */
 .todaycard .agenda{margin-top:8px}
 .todaycard .ag .ttl,.detail .ag .ttl{flex:1;min-width:0}
+.daysheet{min-height:55dvh}
+.dayhead{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.dayhead h2{font-size:1.25rem}
+.dayhead small{display:block;font-size:.78rem;margin-top:2px}
+.daysheet{position:relative}
+.dayhead{padding-top:8px}
+.dayacts{display:flex;gap:8px;align-items:flex-start}
+/* × 放在視窗最右上角 */
+.closeround{position:absolute;top:10px;right:12px;width:26px;height:26px;border-radius:50%;border:0;background:var(--line-c);color:var(--ink-soft);font-size:1.1rem;line-height:1;cursor:pointer;display:grid;place-items:center;padding-bottom:3px}
+.closeround:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
+.addround{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--rose-d);color:#fff;font-size:1.6rem;line-height:1;cursor:pointer;
+  box-shadow:0 4px 12px rgba(185,128,138,.35);display:grid;place-items:center;padding-bottom:3px}
+.addround:focus-visible{outline:3px solid var(--rose);outline-offset:2px}
+.noplan{text-align:center;color:var(--ink-soft);margin:22dvh 0 0}
+.daysheet .detail .ag .ttl{flex:1;min-width:0}
+.wdpick{display:flex;gap:6px;flex-wrap:wrap;margin-top:2px}
+.wdpick label{cursor:pointer}
+.wdpick input{position:absolute;opacity:0;pointer-events:none}
+.wdpick span{display:grid;place-items:center;width:36px;height:36px;border-radius:50%;border:var(--line);background:#fff;color:var(--ink);transition:background .2s}
+.wdpick input:checked+span{background:var(--sage);border-color:var(--sage-d)}
+.wdpick input:focus-visible+span{outline:2px solid var(--rose-d);outline-offset:2px}
+.oldserver{position:sticky;top:0;z-index:20;background:#C9707C;color:#fff;padding:10px 16px;font-size:.88rem;text-align:center;max-width:var(--app-w);margin:0 auto}
 .blooms{display:block;height:15px;line-height:0;margin-top:2px}
 .blooms svg{height:100%;width:auto}
 .mday .blooms{height:11px}
@@ -347,7 +369,13 @@ a.allbtn{text-decoration:none}
 .ag.fixed .tm{background:var(--paper);border-style:dashed}
 .ag.due .tm{background:var(--rose);border-color:var(--rose-d)}
 /* checks: three explained categories, then tinted issue tiles with a suggestion */
-.cats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.cats{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.cats .cat{grid-column:span 2}
+.cats .cat:nth-child(4){grid-column:2 / span 2}
+.missed{margin:-4px -4px 14px;padding:12px 14px;border-radius:18px;background:#FBEFE6}
+.missed>b{font-weight:500;font-size:.9rem;color:#A0705A}
+.missed .agenda{margin-top:6px}
+.missacts{display:flex;justify-content:flex-end;margin-top:8px}
 .cat{border:0;border-radius:20px;padding:12px 8px 10px;background:rgba(255,253,250,.88);cursor:pointer;color:var(--ink);text-align:center;
   box-shadow:0 3px 12px rgba(150,110,110,.07);display:flex;flex-direction:column;align-items:center;gap:2px;transition:background .25s}
 .cat .qi{width:42px;height:42px;border-radius:14px;display:grid;place-items:center;background:var(--q)}
@@ -422,15 +450,15 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
   <!-- 任務 -->
   <section class="page" id="page-tasks" aria-labelledby="listH">
     <div class="phero ph-rose">
-      <div class="txt"><h1 class="pt" id="listH">任務清單</h1><p>給截止日和預估時數，<br>什麼時候做交給 AI 安排</p></div>
+      <div class="txt"><h1 class="pt" id="listH">任務清單</h1><p>在行事曆寫下什麼時候要完成什麼，<br>AI 會拆好步驟、排好時間</p></div>
       <span class="pa" data-art="tasks"></span>
     </div>
     <div class="card todaycard" id="todayCard" aria-live="polite"></div>
     <a class="notice" id="taskNotice" href="#checks" hidden></a>
     <div class="card">
       <div class="card-head">
-        <h2><span class="orn"></span>全部任務</h2>
-        <button class="btn pink sm" type="button" id="addOpen">＋ 新增</button>
+        <h2><span class="orn"></span>AI 拆好的任務</h2>
+        <a class="allbtn" href="#cal">到行事曆新增 ›</a>
       </div>
       <ul class="tasks" id="taskList"></ul>
     </div>
@@ -439,7 +467,7 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
   <!-- 行事曆 -->
   <section class="page" id="page-cal" aria-labelledby="calH" hidden>
     <div class="phero ph-sage">
-      <div class="txt"><h1 class="pt" id="calH">行事曆</h1><p>課表、活動放進來，<br>AI 會在空檔幫你排任務</p></div>
+      <div class="txt"><h1 class="pt" id="calH">行事曆</h1><p>點一下日期選取，再點一下打開那天，<br>右上角 ＋ 就能新增</p></div>
       <span class="pa" data-art="cal"></span>
     </div>
     <div class="card">
@@ -464,30 +492,12 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
       </div>
       <div class="aistat" id="planStat"></div>
     </div>
-    <div class="card detail" id="detail"></div>
-    <div class="card">
-      <div class="card-head">
-        <h2><span class="orn"></span>課表與活動</h2>
-        <button class="btn pink sm" type="button" id="fixOpen">＋ 新增</button>
-      </div>
-      <p class="hint">AI 排任務時會避開這些時間，檢查時也會一起看有沒有撞期。</p>
-      <div class="seg" role="group" aria-label="行程類型" style="margin-top:10px">
-        <button type="button" data-fixtab="class" aria-pressed="true">課表</button>
-        <button type="button" data-fixtab="event" aria-pressed="false">活動與考試</button>
-        <button type="button" data-fixtab="off" aria-pressed="false">不可用日</button>
-      </div>
-      <div id="importRow" style="margin-top:12px">
-        <button class="btn sm purple" type="button" id="ttPick">📷 從圖片匯入課表</button>
-        <input type="file" id="ttFile" accept="image/png,image/jpeg,image/webp" hidden>
-      </div>
-      <ul class="fixlist" id="fixList"></ul>
-    </div>
   </section>
 
   <!-- 檢查 -->
   <section class="page" id="page-checks" aria-labelledby="chkH" hidden>
     <div class="phero ph-cream">
-      <div class="txt"><h1 class="pt" id="chkH">AI 幫你檢查</h1><p>看看計畫有沒有卡住的地方，<br>每個問題都附上建議</p></div>
+      <div class="txt"><h1 class="pt" id="chkH">計畫還行得通嗎？</h1><p>每次有變動，AI 會重新檢查一次，<br>每個問題都附上建議</p></div>
       <span class="pa" data-art="checks"></span>
     </div>
     <div class="cats" id="cats" role="group" aria-label="依問題類型篩選"></div>
@@ -551,6 +561,16 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
       </form>
     </div>
 
+    <div class="card">
+      <h2><span class="orn"></span>已加入的行程</h2>
+      <p class="hint">要新增請到行事曆點兩下日期。AI 排任務時會避開這些時間。</p>
+      <div class="seg" role="group" aria-label="行程類型" style="margin-top:10px">
+        <button type="button" data-fixtab="class" aria-pressed="true">課表</button>
+        <button type="button" data-fixtab="event" aria-pressed="false">活動與考試</button>
+        <button type="button" data-fixtab="off" aria-pressed="false">不可用日</button>
+      </div>
+      <ul class="fixlist" id="fixList"></ul>
+    </div>
     <div class="card hero">
       <div id="heroArt" role="img" aria-label="花瓶裡插著幾朵盛開的花"></div>
       <h3>Bloomly</h3>
@@ -575,9 +595,14 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
       <label class="field">任務名稱<input name="title" required maxlength="60" placeholder="例如：完成期末報告"></label>
       <div class="kinds" role="radiogroup" aria-label="任務類型" id="kindPick"></div>
       <div class="row2">
-        <label class="field">截止日<input type="date" name="due" required></label>
-        <label class="field">預估時數<input type="number" name="hours" min="0.5" max="200" step="0.5" value="6" inputmode="decimal"></label>
+        <label class="field"><span id="addDueLabel">截止日</span><input type="date" name="due" required></label>
+        <label class="field"><span id="addHoursLabel">預估時數</span><input type="number" name="hours" min="0.5" max="200" step="0.5" value="6" inputmode="decimal"></label>
       </div>
+      <div class="row2" id="addExamTimes" hidden>
+        <label class="field">考試開始<input type="time" name="exam_start"></label>
+        <label class="field">考試結束<input type="time" name="exam_end"></label>
+      </div>
+      <p class="hint" id="addExamHint" hidden style="margin-top:-6px">考試會放進行事曆，AI 會在考試前的空檔排準備時間。</p>
       <label class="field">備註（會原封不動放進 prompt）<input name="notes" maxlength="300" placeholder="例如：3000 字、需要訪談兩位受訪者"></label>
       <label class="check"><input type="checkbox" name="auto" checked>新增後請 AI 幫忙拆解步驟</label>
       <div class="dlg-foot">
@@ -588,21 +613,38 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
   </div>
 </dialog>
 
+<dialog id="dayDlg" aria-labelledby="dayH">
+  <div class="dlg daysheet">
+    <button class="closeround" type="button" id="dayClose" aria-label="關閉">×</button>
+    <div class="dayhead">
+      <div><h2 id="dayH"></h2><small id="daySub"></small></div>
+      <div class="dayacts">
+        <button class="addround" type="button" id="dayAdd" aria-label="這天新增">＋</button>
+      </div>
+    </div>
+    <div class="detail" id="detail"></div>
+  </div>
+</dialog>
+
 <dialog id="fixDlg" aria-labelledby="fixH">
   <div class="dlg">
-    <h2 id="fixH"><span class="orn"></span>新增課表或活動</h2>
+    <h2 id="fixH"><span class="orn"></span>新增到行事曆</h2>
     <form class="stack" id="fixForm">
       <div class="kinds" role="radiogroup" aria-label="行程類型">
-        <label class="k-class"><input type="radio" name="type" value="class" checked><span>　每週課表</span></label>
-        <label class="k-event"><input type="radio" name="type" value="event"><span>　活動</span></label>
+        <label class="k-report"><input type="radio" name="type" value="due"><span>　要完成的事</span></label>
         <label class="k-exam"><input type="radio" name="type" value="exam"><span>　考試</span></label>
+        <label class="k-event"><input type="radio" name="type" value="event"><span>　活動</span></label>
+        <label class="k-class"><input type="radio" name="type" value="class" checked><span>　每週課表</span></label>
         <label class="k-other"><input type="radio" name="type" value="off"><span>　整天不可用</span></label>
       </div>
       <label class="field" id="fxTitle">名稱<input name="title" required maxlength="60" placeholder="例如：資料庫系統"></label>
-      <label class="field" id="fxWeekday">星期<select name="weekday">
-        <option value="1">星期一</option><option value="2">星期二</option><option value="3">星期三</option><option value="4">星期四</option>
-        <option value="5">星期五</option><option value="6">星期六</option><option value="7">星期日</option></select></label>
-      <label class="field" id="fxDate" hidden>日期<input type="date" name="date"></label>
+      <div class="field" id="fxWeekday">星期（同一個時段可以一次勾好幾天）
+        <div class="wdpick"><label><input type="checkbox" name="wd" value="1"><span>一</span></label><label><input type="checkbox" name="wd" value="2"><span>二</span></label><label><input type="checkbox" name="wd" value="3"><span>三</span></label><label><input type="checkbox" name="wd" value="4"><span>四</span></label><label><input type="checkbox" name="wd" value="5"><span>五</span></label><label><input type="checkbox" name="wd" value="6"><span>六</span></label><label><input type="checkbox" name="wd" value="7"><span>日</span></label></div>
+        <div style="margin-top:6px"><button class="btn sm purple" type="button" id="ttPick">📷 拍照或上傳，匯入整張課表</button>
+        <input type="file" id="ttFile" accept="image/png,image/jpeg,image/webp" hidden></div></div>
+      <label class="field" id="fxDate" hidden><span id="fxDateLabel">日期</span><input type="date" name="date"></label>
+      <label class="field" id="fxHours" hidden>大概要花幾小時（可以不填，AI 會估）<input type="number" name="due_hours" min="0.5" max="200" step="0.5" inputmode="decimal" placeholder="不確定就留白"></label>
+      <p class="hint" id="fxDueHint" hidden style="margin-top:-6px">存下去之後，AI 會自己拆成小步驟，排進截止前的空檔。</p>
       <div class="row2" id="fxTimes">
         <label class="field">開始<input type="time" name="start" required></label>
         <label class="field">結束<input type="time" name="end" required></label>
@@ -672,6 +714,7 @@ const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt
 const WD = ["日","一","二","三","四","五","六"];
 const KIND_ORDER = ["report","exam","other"];
 const KINDS = {report:"報告", exam:"考試準備", other:"其他"};
+const SERVER_VERSION = "2026-11-02-slots";  // 要和 s1_web.py 的 SERVER_VERSION 一樣
 const LS_KEY = "s1_state_v3", LS_OLD = "s1_state_v2";
 
 /* ---------- dates (display only; all planning comes from the LLM) ---------- */
@@ -799,6 +842,8 @@ const ART = {
     <path d="M38 84l-6-24h56l-6 24z" fill="${CREAM}"/><path d="M32 60h56"/>`, "0 0 120 100"),
   "c-deadline": () => svg(`<circle cx="24" cy="25" r="16" fill="#fff"/><path d="M24 15v10l7 4"/><path d="M14 8l-5 5M34 8l5 5"/>`),
   "c-dependency": () => svg(`<circle cx="12" cy="24" r="7" fill="#fff"/><circle cx="36" cy="24" r="7" fill="#fff"/><path d="M19 24h10M26 20l4 4-4 4"/>`),
+  "c-overload": () => svg(`<rect x="8" y="30" width="8" height="10" rx="2" fill="#fff"/><rect x="20" y="20" width="8" height="20" rx="2" fill="#fff"/><rect x="32" y="8" width="8" height="32" rx="2" fill="#fff"/>`),
+  "c-postpone": () => svg(`<circle cx="22" cy="25" r="14" fill="#fff"/><path d="M22 17v8l5 3"/><path d="M36 10l6 4-6 4"/>`),
   "c-conflict": () => svg(`<rect x="6" y="10" width="22" height="18" rx="4" fill="#fff"/><rect x="20" y="20" width="22" height="18" rx="4" fill="#fff" fill-opacity=".85"/>`),
 };
 
@@ -870,9 +915,20 @@ async function loadPlan(ws, force = false) {
   setBusy(key, true);
   renderCal(false);
   try {
-    const r = await api("/api/plan", {week_start: ws, already: alreadyPlanned(ws)});
-    S.plans[ws] = r.ok ? {rev, days: Array.isArray(r.days) ? r.days : [], summary: r.summary || "", warnings: r.warnings || [], latency: r.latency_s, raw: r.raw}
-                       : {rev, error: r.error, raw: r.raw};
+    let r = await api("/api/plan", {week_start: ws, already: alreadyPlanned(ws)});
+    if (r.ok && !Array.isArray(r.days) && r.data) r = {ok: false, error: "伺服器還是舊版本，請重開 s1_web.py 後再排一次", raw: r.raw};
+    if (r.ok) {
+      // 重排只換掉今天以後的安排：過去的日子照舊（做完、沒做完的紀錄都留著），今天已經按掉的也留著
+      const old = S.plans[ws]?.days || [], td = today();
+      const days = (Array.isArray(r.days) ? r.days : []).map(d => {
+        const prev = old.find(o => o.date === d.date);
+        if (!prev) return d;
+        if (d.date < td) return prev;
+        if (d.date === td) return {...d, items: [...(prev.items || []).filter(a => a.done), ...(d.items || [])]};
+        return d;
+      });
+      S.plans[ws] = {rev, days, summary: r.summary || "", warnings: r.warnings || [], latency: r.latency_s, raw: r.raw};
+    } else S.plans[ws] = {...(S.plans[ws] || {}), rev, error: r.error, raw: r.raw};
   } catch (e) { S.plans[ws] = {rev, error: "連線失敗，請確認 s1_web.py 正在執行"}; }
   finally { setBusy(key, false); save(); renderCal(false); }
 }
@@ -883,7 +939,12 @@ async function runCheck(force = false) {
   setBusy(key, true);
   renderChecks();
   try {
-    const r = await api("/api/check");
+    const schedule = [];
+    for (let i = 0; i < 7; i++) {
+      const d = add(today(), i);
+      dayInfo(d).items.forEach(a => { if (!a.bad && !a.done) schedule.push({date: d, start: a.start, end: a.end, task_id: a.task_id, title: a.title}); });
+    }
+    const r = await api("/api/check", {schedule});
     S.checks = r.ok ? {rev, issues: Array.isArray(r.data.issues) ? r.data.issues : [], latency: r.latency_s, raw: r.raw}
                     : {rev, error: r.error, raw: r.raw};
   } catch (e) { S.checks = {rev, error: "連線失敗，請確認 s1_web.py 正在執行"}; }
@@ -912,11 +973,14 @@ function stampDone() {
     if (!t.done) delete t.done_at;
   }
 }
+let autoTimer;
 function changed(msg) {
   S.rev++;
   stampDone();
   save(); render();
-  if (msg) toast(msg);
+  // 有變動就自動重排這週（等 1.5 秒，連續改好幾樣只會叫一次 AI）
+  if (AI) { clearTimeout(autoTimer); autoTimer = setTimeout(() => { if (!breaking.size) loadPlan(monday(today()), true).then(() => runCheck(true)); }, 1500); }
+  if (msg) toast(AI ? msg.replace(/，按「重新排程」更新計畫$/, "，AI 會重新排這週") : msg);
 }
 
 /* ---------- render ---------- */
@@ -929,7 +993,7 @@ function renderHeader() {
   $("#nbChecks").textContent = errs;
   const issues = S.checks && !S.checks.error ? issuesOf().filter(i => i.level !== "info") : [];
   $("#taskNotice").hidden = !issues.length;
-  $("#taskNotice").innerHTML = `<span class="qi" aria-hidden="true">✿</span><span>AI 發現 <b>${issues.length} 件事</b>要注意${errs ? `，其中 ${errs} 件比較嚴重` : ""}</span><span class="go" aria-hidden="true">›</span>`;
+  $("#taskNotice").innerHTML = `<span class="qi" aria-hidden="true">✿</span><span>計畫目前有 <b>${issues.length} 個風險</b>${errs ? `，其中 ${errs} 個比較嚴重` : ""}</span><span class="go" aria-hidden="true">›</span>`;
 }
 function renderSettings() {
   const f = $("#setForm"), s = S.settings;
@@ -943,7 +1007,7 @@ function renderTasks() {
   const tops = S.tasks.filter(t => !t.parent).sort((a, b) =>
     (a.done - b.done) || String(a.due || "9999").localeCompare(String(b.due || "9999")));
   if (!tops.length) {
-    $("#taskList").innerHTML = `<li class="empty">${EMPTY()}這裡還很安靜，從「＋ 新增」種下第一件事吧。</li>`;
+    $("#taskList").innerHTML = `<li class="empty">${EMPTY()}還沒有要完成的事。到行事曆點某一天，按「＋ 這天新增」寫下什麼時候要完成什麼。</li>`;
     return;
   }
   const card = t => {
@@ -963,11 +1027,13 @@ function renderTasks() {
       <div class="head">
         <span class="ico">${(ICON[t.kind] || ICON.other)()}</span>
         <div class="main">
-          <div class="title"><input type="checkbox" ${t.done ? "checked" : ""} data-done="${t.id}" aria-label="完成 ${esc(t.title)}"><span>${esc(t.title)}</span></div>
+          <div class="title"><input type="checkbox" ${t.done ? "checked" : ""} data-done="${t.id}" aria-label="完成 ${esc(t.title)}"><span>${esc(t.title)}</span>
+            ${breaking.has(t.id) ? `<small class="soft"><span class="typing"><span></span><span></span><span></span></span> AI 拆解中</small>` : ""}</div>
           <div class="meta"><span class="chip k">${KINDS[t.kind] || "其他"}</span>
-            <span>截止 ${md(t.due)}${leftTxt ? `（${leftTxt}）` : ""}</span>
+            <span>${(ex => ex ? `${md(ex.date)} ${esc(ex.start)} 考試` : `截止 ${md(t.due)}`)(t.event_id && S.events.find(x => x.id === t.event_id))}${leftTxt ? `（${leftTxt}）` : ""}</span>
             <span>${+t.done_hours && !t.done ? `已做 ${+(+t.done_hours).toFixed(1)}/${fmtH(t.hours)}` : fmtH(t.hours)}</span>
-            ${deps ? `<span>${deps}</span>` : ""}</div>
+            ${deps ? `<span>${deps}</span>` : ""}
+            ${+t.postponed && !t.done ? `<span class="chip lv-warn">延期 ${t.postponed} 次</span>` : ""}</div>
         </div>
       </div>
       <div class="acts">
@@ -998,7 +1064,7 @@ function dayInfo(day) {
   const dd = dayOf(day), items = Array.isArray(dd?.items) ? dd.items : [];
   const used = items.reduce((s, a) => s + (a?.bad ? 0 : +a?.hours || 0), 0), free = dd ? +dd.free_hours || 0 : null;
   return {dd, items, used, free, pct: free ? Math.min(100, used / free * 100) : 0,
-    dues: S.tasks.filter(t => t.due === day && !t.done && !t.parent), events: S.events.filter(e => e.date === day),
+    dues: S.tasks.filter(t => t.due === day && !t.done && !t.parent && !t.event_id), events: S.events.filter(e => e.date === day),
     blocked: (S.settings.blocked_dates || []).includes(day)};
 }
 /* 那天做完的事：按掉的工作＋那天完成的任務 */
@@ -1035,7 +1101,7 @@ function renderCal(anim = true) {
       const day = add(ws, i), c = cell(day, "day");
       html += `<button type="button" class="${c.cls}" style="--i:${i}" data-day="${day}" aria-pressed="${day === selected}" aria-label="${c.label}">
         <span class="wd">${day === td ? "今天" : WD[D(day).getDay()]}</span><b class="dn">${D(day).getDate()}</b>
-        ${c.x.blocked ? `<span class="x">休</span>` : c.bar}<span class="marks">${c.marks}${c.x.items.length || ""}</span>${blooms(day, 3)}</button>`;
+        ${c.x.blocked ? `<span class="x">休</span>` : c.bar}<span class="marks">${c.marks}${c.x.items.filter(a => !a?.bad).length || ""}</span>${blooms(day, 3)}</button>`;
     }
     $("#calGrid").innerHTML = `<div class="week">${html}</div>`;
   } else {
@@ -1060,7 +1126,8 @@ function renderCal(anim = true) {
 function renderDetail(anim = true) {
   const ws = monday(selected), p = S.plans[ws], x = dayInfo(selected), fixed = fixedOn(selected);
   const FX = {class: "課", event: "活動", exam: "考試"};
-  const fixedList = fixed.map(f => `<li class="ag fixed k-${f.type}"><span class="tm">${esc(f.start)}–${esc(f.end)}</span>${esc(f.title)} <small>· ${FX[f.type]}</small></li>`);
+  const fixedList = fixed.map(f => `<li class="ag fixed k-${f.type}"><span class="tm">${esc(f.start)}–${esc(f.end)}</span><span class="ttl">${esc(f.title)} <small>· ${FX[f.type]}</small></span>
+    ${f.type !== "class" ? `<button class="btn icon sm" type="button" data-unfix="${esc(f.id)}" aria-label="刪除 ${esc(f.title)}">×</button>` : ""}</li>`);
   const dueList = x.dues.map(t => `<li class="ag due"><span class="tm">截止</span>${esc(t.title)}</li>`);
   const work = x.items.filter(a => !a?.done || a?.bad).map(a => {
     const t = byId(a?.task_id);
@@ -1080,17 +1147,34 @@ function renderDetail(anim = true) {
   const slots = (x.dd?.slots || []).map(([a, b]) => `${a}–${b}`).join("、");
   const sub = x.dd ? `已排 ${+x.used.toFixed(1)} / 最多 ${esc(x.dd.free_hours)} 小時${slots ? `<br>空檔 ${slots}` : ""}`
     : x.blocked ? "不可用日" : "";
-  const busyDay = fixedList.length || dueList.length || work.length;
-  $("#detail").innerHTML = `<div class="${anim ? "bounce" : ""}">
-    <div class="dhd">${busyDay ? BLOOM() : EMPTY()}
-      <div style="flex:1;min-width:0"><b>${md(selected)}（星期${WD[D(selected).getDay()]}）</b><br><small>${sub}</small>
-        ${x.dd ? `<span class="cap ${x.used > x.free ? "full" : ""}"><i style="width:${x.pct}%"></i></span>` : ""}</div></div>
-    ${fixedList.length || dueList.length ? `<div class="agh">固定行程與截止</div><ul class="agenda">${fixedList.join("")}${dueList.join("")}</ul>` : ""}
+  const busyDay = fixedList.length || dueList.length || work.length || doneList.length;
+  $("#dayH").textContent = `${+selected.slice(5, 7)}月${+selected.slice(8)}日 星期${WD[D(selected).getDay()]}`;
+  $("#daySub").innerHTML = sub;
+  $("#detail").innerHTML = !busyDay && (!p || p.error) ? `<p class="noplan">沒有預定</p>${p?.error ? aiPart : ""}` : `<div class="${anim ? "bounce" : ""}">
+    ${fixedList.length || dueList.length ? `<div class="agh">課、活動與截止</div><ul class="agenda">${fixedList.join("")}${dueList.join("")}</ul>` : ""}
     <div class="agh">AI 安排的工作</div>${aiPart}
     ${doneList.length ? `<div class="agh">✿ 這天完成的事</div><ul class="agenda donelist">${doneList.join("")}</ul>` : ""}
     ${p?.summary ? `<p class="soft" style="font-size:.85rem;margin:12px 0 0">✿ ${esc(p.summary)}</p>` : ""}
     ${p?.warnings?.length ? `<ul class="warns">${p.warnings.map(w => `<li>${esc(w)}</li>`).join("")}</ul>` : ""}
     ${p && !p.error ? rawBlock(p.raw) : ""}</div>`;
+}
+/* 過去 7 天排了、沒按掉、也還沒處理的工作（任務本身還沒做完） */
+function missedWork() {
+  const td = today(), out = [];
+  for (let d = add(td, -7); d < td; d = add(d, 1))
+    dayInfo(d).items.forEach((a, i) => {
+      const t = a && byId(a.task_id);
+      if (t && !t.done && !a.done && !a.bad && !a.handled) out.push({day: d, i, a, t});
+    });
+  return out;
+}
+/* 沒做的重新排：標成已處理、記一次延期，剩下的時數交給 AI 排進之後的空檔 */
+function rescheduleMissed() {
+  const missed = missedWork();
+  const tasks = new Set();
+  missed.forEach(m => { m.a.handled = true; tasks.add(m.t.parent ? byId(m.t.parent) || m.t : m.t); });
+  tasks.forEach(t => t.postponed = (+t.postponed || 0) + 1);
+  changed(`已把 ${missed.length} 件沒做完的重新排進之後的空檔`);
 }
 function renderToday() {
   const td = today(), x = dayInfo(td), p = S.plans[monday(td)], FX = {class: "課", event: "活動", exam: "考試"};
@@ -1108,14 +1192,22 @@ function renderToday() {
   const doneRows = x.items.map((a, i) => a?.done && !a?.bad ? row(a, i) : "").filter(Boolean);
   const timeline = [...fixed, ...work].sort((a, b) => a.at - b.at).map(r => r.html);
   const status = planBusy(monday(td)) && !p ? "AI 正在安排今天…" : x.blocked ? "今天設為整天不可用，好好休息。"
-    : p?.error ? "AI 今天的排程失敗了，可以到行事曆重試。" : !p ? (AI ? "今天還沒排程。" : "尚未設定 AI 金鑰") : "今天沒有排要做的事。";
+    : p?.error ? "AI 今天的排程失敗了，可以到行事曆重試。" : !p ? (AI ? "今天還沒排程，按下面的按鈕請 AI 排。" : "尚未設定 AI 金鑰") : p.rev !== S.rev ? (planBusy(monday(td)) ? "AI 正在重新排…" : "有新的任務或行程，按「重新排程」讓 AI 重新排。")
+    : x.dd && !(x.dd.slots || []).length ? "今天剩下的時間沒有空檔了（課、活動或已經超過作息時間），明天再繼續。" : "今天沒有排要做的事。";
   const next = S.tasks.filter(t => !t.parent && !t.done && isDate(t.due) && t.due >= td).sort((a, b) => a.due.localeCompare(b.due))[0];
   const left = next ? diff(td, next.due) : 0;
-  $("#todayCard").innerHTML = `<div class="card-head"><h2><span class="orn">${ORN()}</span>今天 ${md(td)}（星期${WD[D(td).getDay()]}）</h2>
+  const missed = missedWork();
+  const missedBox = missed.length ? `<div class="missed"><b>之前有 ${missed.length} 件沒做完</b>
+      <ul class="agenda">${missed.map(({day, i, a, t}) => `<li class="ag k-${t.kind}"><span class="tm">${md(day)}</span>
+        <span class="ttl">${esc(a.title || fullName(t))} <small>${fmtH(a.hours)}</small></span>
+        <button class="btn sm" type="button" data-tick="${day}|${i}">其實做完了</button></li>`).join("")}</ul>
+      <div class="missacts"><button class="btn sm pink" type="button" data-resched>沒做的重新排</button></div></div>` : "";
+  $("#todayCard").innerHTML = `${missedBox}<div class="card-head"><h2><span class="orn">${ORN()}</span>今天 ${md(td)}（星期${WD[D(td).getDay()]}）</h2>
       <a class="allbtn" href="#cal" data-todaycal>看行事曆 ›</a></div>
     ${timeline.length ? `<ul class="agenda">${timeline.join("")}</ul>` : `<p class="none">${doneRows.length ? "今天的都做完了，辛苦了 ✿" : status}</p>`}
     ${doneRows.length ? `<details class="donebox"><summary>✿ 已完成 ${doneRows.length} 項（點開可以改回）</summary><ul class="agenda">${doneRows.join("")}</ul></details>` : ""}
     ${AI && p && p.rev !== S.rev ? `<p class="aistat stale"><span>任務或行程已變更，今天的安排可能過期</span><button class="btn sm" type="button" data-redo="排程">重新排程</button></p>` : ""}
+    ${AI && !p && !planBusy(monday(td)) ? `<p class="aistat"><span></span><button class="btn sm pink" type="button" data-redo="排程">請 AI 排這週</button></p>` : ""}
     ${next ? `<p class="next">✿ 最近的截止：<b>${esc(next.title)}</b>　${md(next.due)}（${left === 0 ? "今天" : `剩 ${left} 天`}）</p>` : ""}`;
 }
 /* 按掉：記到任務的「已做時數」，做滿就自動完成（不會讓排程過期） */
@@ -1144,7 +1236,6 @@ function undoneTask(id) {
 function renderFixed() {
   document.querySelectorAll("[data-fixtab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.fixtab === fixTab));
   const td = today();
-  $("#importRow").hidden = fixTab !== "class";
   let html;
   if (fixTab === "class") {
     const list = [...S.classes].sort((a, b) => (+a.weekday - +b.weekday) || (mins(a.start) - mins(b.start)));
@@ -1165,14 +1256,32 @@ function renderFixed() {
   }
   $("#fixList").innerHTML = html;
 }
+/* 打開某一天：從下面滑出來 */
+function openDay(day) {
+  selected = day;
+  renderDetail(false);
+  if (!$("#dayDlg").open) $("#dayDlg").showModal();
+  loadPlan(monday(day));
+}
+function openAdd(day) {
+  const f = $("#fixForm");
+  f.querySelector("[name=type][value=due]").checked = true;
+  f.date.value = day;
+  syncFixForm();
+  $("#fixDlg").showModal();
+}
+$("#dayAdd").onclick = () => openAdd(selected);
+$("#dayClose").onclick = () => $("#dayDlg").close();
+// 點視窗外面（變暗的地方）也能關
+$("#dayDlg").addEventListener("click", e => { if (e.target === e.currentTarget) $("#dayDlg").close(); });
 function selectDay(day, el) {
+  if (day === selected && el.classList.contains("sel")) return openDay(day);  // 已經選了，再點一下就打開
   selected = day;
   document.querySelectorAll("[data-day]").forEach(x => {
     x.classList.toggle("sel", x.dataset.day === day);
     x.setAttribute("aria-pressed", x.dataset.day === day);
   });
   el.classList.remove("bounce", "pop"); void el.offsetWidth; el.classList.add("pop");
-  renderDetail(true);
   loadPlan(monday(day));
 }
 function moveCal(step) {
@@ -1183,9 +1292,11 @@ function moveCal(step) {
 
 /* the three things the check looks for, in plain words */
 const CATS = [
-  {k: "deadline", name: "截止日", desc: "會不會來不及", q: "#F7E1E3", qd: "var(--rose-d)"},
-  {k: "dependency", name: "先後順序", desc: "該先做的有先做嗎", q: "#ECE5F3", qd: "var(--lilac-d)"},
-  {k: "conflict", name: "撞期", desc: "時間有沒有重疊", q: "#F6ECD8", qd: "var(--cream-d)"},
+  {k: "deadline", name: "會來不及", desc: "剩的時數塞不進截止前", q: "#F7E1E3", qd: "var(--rose-d)"},
+  {k: "conflict", name: "時間衝突", desc: "排到上課或撞在一起", q: "#F6ECD8", qd: "var(--cream-d)"},
+  {k: "dependency", name: "順序錯誤", desc: "該先做的排在後面", q: "#ECE5F3", qd: "var(--lilac-d)"},
+  {k: "overload", name: "單日超量", desc: "某天排得太滿", q: "#E8EEE2", qd: "var(--sage-d)"},
+  {k: "postpone", name: "一直延期", desc: "延了好幾次的事", q: "#FBEFE6", qd: "#D9A98A"},
 ];
 const issuesOf = () => (S.checks?.issues || []).filter(i => i && typeof i === "object");
 function renderChecks() {
@@ -1251,7 +1362,43 @@ function drawDraft() {
 function applyBreakdown() {
   const rows = draft.rows.filter(r => r.title.trim());
   if (!rows.length) return toast("至少要有一個步驟", true);
-  const parent = byId(draft.taskId), old = new Set(kidsOf(parent.id).map(k => k.id));
+  saveSteps(byId(draft.taskId), rows);
+  $("#breakDlg").close();
+  changed("已拆解完成，按「重新排程」更新計畫");
+}
+/* 新增「要完成的事」後，AI 在背景拆步驟、估時數；拆好之前先不排程 */
+const breaking = new Set();
+async function autoBreakdown(id) {
+  const t = byId(id);
+  if (!t || !AI) { if (t && !t.hours) { t.hours = 6; changed(); } return; }
+  breaking.add(id); renderTasks();
+  toast(`AI 正在拆解「${t.title}」…`);
+  try {
+    const r = await api("/api/breakdown", {task_id: id});
+    const steps = r.ok && Array.isArray(r.data?.steps) ? r.data.steps.filter(s => s && typeof s === "object" && s.title) : [];
+    if (!byId(id)) return;
+    if (steps.length) {
+      let rows = steps.map(s => ({title: String(s.title), hours: +s.hours || 1, due: String(s.due ?? ""),
+        depends_on: Array.isArray(s.depends_on) ? s.depends_on.map(Number).filter(Number.isInteger) : []}));
+      // 使用者有填時數，就把 AI 的各步驟按比例調成加起來剛好那麼多
+      const sum = rows.reduce((s, x) => s + x.hours, 0);
+      if (t.hours && sum) rows = rows.map(x => ({...x, hours: Math.max(0.5, Math.round(x.hours * t.hours / sum * 2) / 2)}));
+      saveSteps(t, rows);
+      breaking.delete(id);
+      changed(`「${t.title}」拆成 ${rows.length} 步、共 ${fmtH(t.hours)}，AI 會排進截止前的空檔`);
+    } else {
+      if (!t.hours) t.hours = 6;
+      breaking.delete(id);
+      changed(`AI 拆解「${t.title}」失敗，先用 ${fmtH(t.hours)} 排；之後可以在任務頁重新拆解`);
+    }
+  } catch (e) {
+    breaking.delete(id);
+    if (!t.hours) { t.hours = 6; changed(); }
+    toast("連線失敗，請確認 s1_web.py 正在執行", true);
+  }
+}
+function saveSteps(parent, rows) {
+  const old = new Set(kidsOf(parent.id).map(k => k.id));
   S.tasks = S.tasks.filter(t => !old.has(t.id));
   S.tasks.forEach(t => t.depends_on = (t.depends_on || []).filter(d => !old.has(d)));
   const ids = [];
@@ -1262,8 +1409,6 @@ function applyBreakdown() {
       depends_on: r.depends_on.filter(d => d >= 0 && d < i).map(d => ids[d]), done: false, notes: ""});
   });
   parent.hours = rows.reduce((s, r) => s + (+r.hours || 0), 0);
-  $("#breakDlg").close();
-  changed("已拆解完成，按「重新排程」更新計畫");
 }
 
 /* ---------- edit dialog ---------- */
@@ -1295,7 +1440,7 @@ function addMsg(who, html, chips, latency) {
 const md2html = s => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\n/g, "<br>");
 const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === "object") : [];
 function applyChanges(d) {
-  const out = [];
+  const out = [], nTasks = S.tasks.length, nEvents = S.events.length;
   for (const n of list(d.new_tasks)) {
     if (!n.title) continue;
     const t = {id: newId(), title: String(n.title).trim(), kind: KINDS[n.kind] ? n.kind : "other", due: String(n.due ?? ""),
@@ -1317,6 +1462,8 @@ function applyChanges(d) {
     S.classes.push(c);
     out.push({ok: true, text: `課表：每週${"一二三四五六日"[(c.weekday - 1) % 7] || "?"} ${c.start}–${c.end} ${c.title}`});
   }
+  for (const t of S.tasks.slice(nTasks).filter(t => t.kind === "exam"))
+    t.event_id ||= S.events.slice(nEvents).find(e => e.kind === "exam" && e.date === t.due)?.id;
   for (const c of list(d.task_changes)) {
     const t = byId(c.task_id);
     if (!t) { out.push({ok: false, text: `找不到任務 ${c.task_id}`}); continue; }
@@ -1420,7 +1567,7 @@ function drawTT() {
   $("#ttApply").disabled = !tt.rows.length;
   $("#ttReplaceRow").hidden = !S.classes.length || !tt.rows.length;
 }
-$("#ttPick").onclick = () => $("#ttFile").click();
+$("#ttPick").onclick = () => { $("#fixDlg").close(); $("#ttFile").click(); };
 $("#ttFile").addEventListener("change", e => {
   const file = e.target.files[0];
   e.target.value = "";
@@ -1437,7 +1584,6 @@ $("#ttApply").onclick = () => {
     S.classes.push({id: nextId(S.classes, "c"), title: r.title.trim(), weekday: r.weekday, start, end, place: r.place.trim()});
   }
   $("#ttDlg").close();
-  fixTab = "class";
   changed(`已從圖片加入 ${rows.length} 門課，按「重新排程」更新計畫`);
 };
 
@@ -1463,7 +1609,7 @@ try { const m = localStorage.getItem("motion"); if (m) document.documentElement.
 osReduce.addEventListener?.("change", syncMotionBtn);
 
 /* ---------- events ---------- */
-$("#kindPick").innerHTML = KIND_ORDER.map((k, i) => `<label class="k-${k}"><input type="radio" name="kind" value="${k}" form="addForm" ${i ? "" : "checked"}><span>${ICON[k]()}${KINDS[k]}</span></label>`).join("");
+$("#kindPick").innerHTML = KIND_ORDER.map((k, i) => `<label class="k-${k}"><input type="radio" name="kind" value="${k}" form="addForm" ${i ? "" : "checked"}><span>${ICON[k]()}${k === "exam" ? "考試" : KINDS[k]}</span></label>`).join("");
 document.querySelectorAll(".orn").forEach(el => el.innerHTML = ORN());
 $("#logo").innerHTML = LOGO();
 $("#chatAv").innerHTML = AVATAR();
@@ -1474,16 +1620,31 @@ $("#heroArt").innerHTML = HERO();
 $("#sugs").innerHTML = SUGS.map(s => `<button class="btn sm" type="button" data-sug="${esc(s)}">${esc(s)}</button>`).join("");
 addMsg("bot", "你好，我是花語助理。可以直接跟我說：<br>・有截止日的事：「12/5 要交資料庫作業」<br>・固定時段的活動：「下週三晚上 7 點到 9 點有讀書會」<br>・每週的課：「每週二 13:10 到 15:00 有英文課」<br>我會幫你登記，之後到行事曆按「重新排程」就會更新計畫。");
 
-$("#addOpen").onclick = () => $("#addDlg").showModal();
+
 $("#addCancel").onclick = () => $("#addDlg").close();
+function syncAddForm() {
+  const f = $("#addForm"), exam = f.querySelector("[name=kind]:checked")?.value === "exam";
+  $("#addExamTimes").hidden = $("#addExamHint").hidden = !exam;
+  f.exam_start.required = f.exam_end.required = exam;
+  $("#addDueLabel").textContent = exam ? "考試日期" : "截止日";
+  $("#addHoursLabel").textContent = exam ? "要準備幾小時" : "預估時數";
+  f.title.placeholder = exam ? "例如：統計學期中考" : "例如：完成期末報告";
+}
 $("#addForm").addEventListener("change", e => {
-  if (e.target.name === "kind") $("#addForm").hours.value = {report: 12, exam: 10, other: 4}[e.target.value];
+  if (e.target.name === "kind") { $("#addForm").hours.value = {report: 12, exam: 10, other: 4}[e.target.value]; syncAddForm(); }
 });
 $("#addForm").addEventListener("submit", e => {
   e.preventDefault();
-  const f = e.target;
-  const t = {id: newId(), title: f.title.value.trim(), kind: f.querySelector("[name=kind]:checked").value, due: f.due.value,
+  const f = e.target, kind = f.querySelector("[name=kind]:checked").value;
+  if (kind === "exam" && mins(f.exam_end.value) <= mins(f.exam_start.value)) return toast("考試結束時間要晚於開始時間", true);
+  const t = {id: newId(), title: f.title.value.trim(), kind, due: f.due.value,
     hours: +f.hours.value || 0, parent: null, depends_on: [], done: false, notes: f.notes.value.trim()};
+  if (kind === "exam") {
+    // 考試本身放行事曆，任務是「準備〇〇」，兩個連在一起
+    const ev = {id: nextId(S.events, "e"), title: t.title, kind: "exam", date: f.due.value, start: f.exam_start.value, end: f.exam_end.value, notes: ""};
+    S.events.push(ev);
+    Object.assign(t, {title: `準備${t.title}`, event_id: ev.id});
+  }
   S.tasks.push(t);
   f.title.value = ""; f.notes.value = "";
   $("#addDlg").close();
@@ -1493,27 +1654,27 @@ $("#addForm").addEventListener("submit", e => {
 
 function syncFixForm() {
   const f = $("#fixForm"), type = f.querySelector("[name=type]:checked").value, off = type === "off";
+  const due = type === "due";
   $("#fxWeekday").hidden = type !== "class";
   $("#fxDate").hidden = type === "class";
   f.date.required = type !== "class";
+  $("#fxDateLabel").textContent = due ? "截止日" : "日期";
+  $("#fxHours").hidden = $("#fxDueHint").hidden = !due;
   $("#fxPrep").hidden = type !== "exam";
-  $("#fxTitle").hidden = $("#fxTimes").hidden = $("#fxNotes").hidden = off;
-  f.title.required = f.start.required = f.end.required = !off;
-  $("#fxNotesLabel").textContent = type === "class" ? "教室（選填）" : "備註（選填）";
-  f.title.placeholder = {class: "例如：資料庫系統", event: "例如：讀書會", exam: "例如：統計學期中考"}[type] || "";
+  $("#fxTitle").hidden = $("#fxNotes").hidden = off;
+  $("#fxTimes").hidden = off || due;
+  f.title.required = !off;
+  f.start.required = f.end.required = !off && !due;
+  $("#fxNotesLabel").textContent = type === "class" ? "教室（選填）" : due ? "備註（選填，例如：3000 字、要訪談兩個人）" : "備註（選填）";
+  f.title.placeholder = {class: "例如：資料庫系統", event: "例如：讀書會", exam: "例如：統計學期中考", due: "例如：資料庫期末報告"}[type] || "";
 }
-$("#fixOpen").onclick = () => {
-  const f = $("#fixForm");
-  f.querySelector(`[name=type][value=${fixTab}]`).checked = true;
-  if (!f.date.value) f.date.value = selected;
-  syncFixForm();
-  $("#fixDlg").showModal();
-};
 $("#fixCancel").onclick = () => $("#fixDlg").close();
 $("#fixForm").addEventListener("change", e => { if (e.target.name === "type") syncFixForm(); });
 $("#fixForm").addEventListener("submit", e => {
   e.preventDefault();
   const f = e.target, type = f.querySelector("[name=type]:checked").value, title = f.title.value.trim();
+  if (["class", "event", "exam"].includes(type) && mins(f.end.value) <= mins(f.start.value))
+    return toast("結束時間要晚於開始時間", true);
   if (type === "off") {
     const blocked = S.settings.blocked_dates || [];
     if (!blocked.includes(f.date.value)) S.settings.blocked_dates = [...blocked, f.date.value];
@@ -1521,44 +1682,64 @@ $("#fixForm").addEventListener("submit", e => {
     $("#fixDlg").close();
     return changed(`${md(f.date.value)} 設為整天不可用，按「重新排程」更新計畫`);
   }
+  if (type === "due") {
+    // 要完成的事：AI 自己拆步驟、估時數、排進截止前的空檔
+    const t = {id: newId(), title, kind: "report", due: f.date.value, hours: +f.due_hours.value || 0,
+      parent: null, depends_on: [], done: false, notes: f.notes.value.trim()};
+    S.tasks.push(t);
+    f.title.value = ""; f.notes.value = ""; f.due_hours.value = "";
+    $("#fixDlg").close();
+    changed(`已加入「${title}」，${md(t.due)} 截止`);
+    return autoBreakdown(t.id);
+  }
   if (type === "class") {
-    S.classes.push({id: nextId(S.classes, "c"), title, weekday: +f.weekday.value, start: f.start.value, end: f.end.value, place: f.notes.value.trim()});
+    const wds = [...f.querySelectorAll("[name=wd]:checked")].map(x => +x.value);
+    if (!wds.length) return toast("至少勾一個星期", true);
+    for (const w of wds) S.classes.push({id: nextId(S.classes, "c"), title, weekday: w, start: f.start.value, end: f.end.value, place: f.notes.value.trim()});
+    f.querySelectorAll("[name=wd]").forEach(x => x.checked = false);
     fixTab = "class";
   } else {
     S.events.push({id: nextId(S.events, "e"), title, kind: type, date: f.date.value, start: f.start.value, end: f.end.value, notes: f.notes.value.trim()});
     if (type === "exam" && f.prep.checked)
       S.tasks.push({id: newId(), title: `準備${title}`, kind: "exam", due: f.date.value, hours: +f.prep_hours.value || 10,
-        parent: null, depends_on: [], done: false, notes: ""});
+        event_id: S.events.at(-1).id, parent: null, depends_on: [], done: false, notes: ""});
     fixTab = "event";
   }
   f.title.value = ""; f.notes.value = "";
   $("#fixDlg").close();
   changed(`已加入「${title}」，按「重新排程」更新計畫`);
+  // 考試的準備任務也交給 AI 拆成複習步驟
+  const prep = type === "exam" && S.tasks.find(t => t.event_id === S.events.at(-1)?.id && !kidsOf(t.id).length);
+  if (prep) autoBreakdown(prep.id);
 });
 
 document.addEventListener("click", e => {
-  const b = e.target.closest("[data-break],[data-edit],[data-del],[data-unblock],[data-unfix],[data-filter],[data-sug],[data-rm],[data-goto],[data-day],[data-redo],[data-view],[data-fixtab],[data-ttrm],[data-todaycal],[data-tick],[data-undone]");
+  const b = e.target.closest("[data-break],[data-edit],[data-del],[data-unblock],[data-unfix],[data-filter],[data-sug],[data-rm],[data-goto],[data-day],[data-redo],[data-view],[data-fixtab],[data-ttrm],[data-todaycal],[data-tick],[data-undone],[data-addon],[data-resched]");
   if (!b) return;
   const d = b.dataset;
   if (d.todaycal !== undefined) { selected = today(); view = "week"; return; }  // the link itself opens #cal
   if (d.tick !== undefined) { const [day, i] = d.tick.split("|"); return tick(day, +i); }
   if (d.undone !== undefined) return undoneTask(d.undone);
+  if (d.resched !== undefined) return rescheduleMissed();
+  if (d.addon) return openAdd(d.addon);
   if (d.ttrm !== undefined) { tt.rows.splice(+d.ttrm, 1); drawTT(); }
   else if (d.break) openBreakdown(d.break);
   else if (d.edit) openEdit(d.edit);
   else if (d.del) {
-    const t = byId(d.del);
-    if (!confirm(`確定刪除「${t.title}」${kidsOf(t.id).length ? "和它的子任務" : ""}？`)) return;
+    const t = byId(d.del), ex = t.event_id && S.events.find(x => x.id === t.event_id);
+    if (!confirm(`確定刪除「${t.title}」${kidsOf(t.id).length ? "和它的子任務" : ""}${ex ? `，以及「${ex.title}」這場考試` : ""}？`)) return;
     const doomed = new Set([t.id, ...kidsOf(t.id).map(k => k.id)]);
     S.tasks = S.tasks.filter(x => !doomed.has(x.id));
+    if (ex) S.events = S.events.filter(x => x !== ex);
     S.tasks.forEach(x => x.depends_on = (x.depends_on || []).filter(id => !doomed.has(id)));
     changed(`已刪除「${t.title}」`);
   }
   else if (d.unfix) {
-    const item = [...S.classes, ...S.events].find(x => x.id === d.unfix);
-    if (!item || !confirm(`確定刪除「${item.title}」？`)) return;
+    const item = [...S.classes, ...S.events].find(x => x.id === d.unfix), prep = S.tasks.find(t => t.event_id === d.unfix);
+    if (!item || !confirm(`確定刪除「${item.title}」${prep ? `和「${prep.title}」` : ""}？`)) return;
     S.classes = S.classes.filter(x => x.id !== d.unfix);
     S.events = S.events.filter(x => x.id !== d.unfix);
+    if (prep) S.tasks = S.tasks.filter(x => x.id !== prep.id && x.parent !== prep.id);
     changed(`已刪除「${item.title}」`);
   }
   else if (d.unblock) { S.settings.blocked_dates = (S.settings.blocked_dates || []).filter(x => x !== d.unblock); changed(`已移除 ${md(d.unblock)} 的不可用日`); }
@@ -1585,11 +1766,14 @@ document.addEventListener("keydown", e => {
 });
 function gotoItem(id) {
   const ev = S.events.find(x => x.id === id), cl = S.classes.find(x => x.id === id);
-  if (ev || cl) {
-    if (ev && isDate(ev.date)) selected = ev.date;
-    fixTab = ev ? "event" : "class";
-    location.hash = "cal";
-    show("cal"); renderCal(false); renderFixed();
+  if (ev && isDate(ev.date)) {
+    location.hash = "cal"; show("cal");
+    selected = ev.date; renderCal(false);
+    return openDay(ev.date);
+  }
+  if (cl) {
+    fixTab = "class";
+    location.hash = "settings"; show("settings"); renderFixed();
     return;
   }
   const t = byId(id);
@@ -1644,7 +1828,8 @@ $("#resetData").onclick = () => {
 
 $("#editForm").addEventListener("submit", e => {
   if (e.submitter?.value !== "save") return;
-  const f = e.target, t = byId(editing);
+  const f = e.target, t = byId(editing), ex = t.event_id && S.events.find(x => x.id === t.event_id);
+  if (ex && isDate(f.due.value)) ex.date = f.due.value;
   Object.assign(t, {title: f.title.value.trim() || t.title, due: f.due.value, hours: +f.hours.value || 0, notes: f.notes.value, done: f.done.checked,
     depends_on: [...$("#depList").querySelectorAll("input:checked")].map(i => i.value)});
   if (t.done) kidsOf(t.id).forEach(k => k.done = true);
@@ -1682,6 +1867,13 @@ show(location.hash.slice(1));
 render();
 fetch("/api/status").then(r => r.json()).then(s => {
   AI = s.ai;
+  // 頁面是新的、伺服器還是舊的（改了 .py 沒重開）：排程格式對不上，直接提醒
+  if (s.version !== SERVER_VERSION) {
+    const b = document.createElement("div");
+    b.className = "oldserver";
+    b.textContent = "伺服器還是舊版本：請在終端機按 Ctrl+C，再重新執行 s1_web.py，然後重新整理這一頁。";
+    document.body.prepend(b);
+  }
   $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI：${esc(s.model.split("/").pop())}` : `<span class="dot"></span>未設定 AI 金鑰`;
   render();
   if (AI) { loadRange(); loadPlan(monday(today())); if (page === "checks") runCheck(); }  // only fills in what was never computed

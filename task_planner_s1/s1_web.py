@@ -35,6 +35,7 @@ load_dotenv(ROOT.parent / ".env")
 load_dotenv(ROOT / ".env")
 MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 VISION_MODEL = os.getenv("CLOUDFLARE_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct")
+SERVER_VERSION = "2026-11-02-slots"  # 前端會比對；改了 API 格式就換一個，提醒使用者重開伺服器
 MAX_IMAGE_CHARS = 8_000_000  # data-URL length; the page shrinks photos to ~1600px before sending
 LOG_PATH = ROOT / "s1_log.jsonl"
 HISTORY_MESSAGES = 6  # chat only sends the last few messages; older context is silently dropped
@@ -89,11 +90,13 @@ PLAN_PROMPT = (
     '"summary":"一句話總結這週的重點","warnings":[]}}'
 )
 CHECK_PROMPT = (
-    "{context}\n\n請檢查所有未完成任務與固定行程，找出：\n"
-    "1. deadline：任務來不及在截止日前完成、快到期、子任務日期晚於上層任務。\n"
-    "2. dependency：依賴的任務截止比較晚、順序不合理、循環依賴。\n"
-    "3. conflict：活動、考試、課表之間時間重疊；活動或考試落在不可用日期；截止前需要的總時數超過可用時數。\n"
-    "請逐一比對：同一天的每兩個活動／考試，以及每個活動／考試和那天星期幾的課表，時段有交集就是重疊。\n"
+    "{context}\n\n請回答「這個計畫還行得通嗎？」。檢查所有未完成任務、固定行程和 AI 排的時段，找出五類問題：\n"
+    "1. deadline（會來不及）：剩下的時數，塞不進截止前的可用時間；快到期但還有很多沒做；子任務日期晚於上層任務。\n"
+    "2. conflict（時間衝突）：AI 排的時段和課表、活動、考試重疊，或兩段排在同一時間；活動、考試、課表之間互相重疊；活動落在不可用日期。\n"
+    "3. dependency（順序錯誤）：要先完成的任務被排在後面；依賴的任務截止比較晚；循環依賴。\n"
+    "4. overload（單日超量）：某一天排的時數超過那天的可用時數，或同一任務一天超過上限。\n"
+    "5. postpone（一直延期）：延期 2 次以上的任務，建議拆小一點或重估時數。\n"
+    "請逐一比對：同一天的每兩個時段、每個時段和那天星期幾的課表，有交集就是衝突。\n"
     "每一個發現的問題都要列出；真的完全沒有問題才給空陣列。\n"
     "level 用 error（嚴重）、warn（提醒）或 info。task_id 填相關的任務或行程 id（t、e、c 開頭）。"
     "message 用一句白話直接對使用者說明問題（寫名稱和日期，不要寫 id）；suggestion 用一句話給具體可行的建議"
@@ -172,6 +175,9 @@ class Data:
         self.day_start = to_min(self.s.get("day_start")) or 9 * 60
         self.day_end = to_min(self.s.get("day_end")) or 23 * 60
         self.per_task = float(self.s.get("max_task_hours_per_day") or 3)
+        # 今天的空檔從現在（進位到半點）開始；模擬日期時不知道現在幾點，就從作息開始算
+        n = datetime.now()
+        self.now_min = (n.hour * 60 + n.minute + 29) // 30 * 30 if self.today == date.today() else None
 
     def kids(self, tid: str) -> list[dict]:
         return [t for t in self.tasks if t.get("parent") == tid]
@@ -212,6 +218,8 @@ class Data:
         if d.isoformat() in self.blocked:
             return []
         out, cur = [], self.day_start
+        if d == self.today and self.now_min is not None:
+            cur = max(cur, self.now_min)
         for a, b, _ in self.fixed(d):
             if a > cur:
                 out.append((cur, min(a, self.day_end)))
@@ -275,7 +283,7 @@ def take(free: list[list[int]], a: int, b: int) -> None:
     free[:] = [x for x in out if x[1] - x[0] >= MIN_SLOT]
 
 
-def validate_plan(db: Data, days: list[date], data: dict[str, Any]) -> list[dict[str, Any]]:
+def validate_plan(db: Data, days: list[date], data: dict[str, Any], already: dict[str, float] | None = None) -> list[dict[str, Any]]:
     """AI 決定每天做哪些事、先後和大概多久；程式負責讓它一定合法：
     超過每天上限或同任務上限就縮短，撞到課表或其他段落就挪到最近的空檔，真的放不下才略過（標 bad）。
     有被程式動過的段落標 fixed，說明原本 AI 怎麼排。"""
@@ -284,6 +292,8 @@ def validate_plan(db: Data, days: list[date], data: dict[str, Any]) -> list[dict
         if isinstance(dd, dict) and isinstance(dd.get("items"), list):
             by_date.setdefault(str(dd.get("date")), []).extend(i for i in dd["items"] if isinstance(i, dict))
     leaves = {t["id"] for t in db.leaves()}
+    # 每個任務這週最多還能排幾分鐘（剩餘時數扣掉前幾週已經排的），AI 排超過的部分略過
+    left = {t["id"]: max(0.0, db.remaining(t) - float((already or {}).get(t["id"]) or 0)) * 60 for t in db.leaves()}
     out = []
     for d in days:
         slots = db.slots(d)
@@ -314,10 +324,12 @@ def validate_plan(db: Data, days: list[date], data: dict[str, Any]) -> list[dict
                 continue
             want = b - a
             # 每天上限、同任務上限，取 30 分鐘的倍數
-            allow = min(want, budget, db.per_task * 60 - per_task.get(tid, 0))
+            allow = min(want, budget, db.per_task * 60 - per_task.get(tid, 0), left.get(tid, 0))
             allow = int(allow // 30 * 30)
             if allow < 30:
-                item["bad"] = f"超過這天最多 {db.cap(d):g} 小時，程式略過" if budget < 30 else f"同一任務一天超過 {db.per_task:g} 小時，程式略過"
+                item["bad"] = ("這個任務需要的時數已經排滿，程式略過" if left.get(tid, 0) < 30
+                               else f"超過這天最多 {db.cap(d):g} 小時，程式略過" if budget < 30
+                               else f"同一任務一天超過 {db.per_task:g} 小時，程式略過")
                 items.append(item)
                 continue
             # 先試 AI 指定的開始時間，不行就找最接近的空檔
@@ -339,6 +351,7 @@ def validate_plan(db: Data, days: list[date], data: dict[str, Any]) -> list[dict
             take(free, start, end)
             budget -= allow
             per_task[tid] = per_task.get(tid, 0) + allow
+            left[tid] = left.get(tid, 0) - allow
             items.append(item)
         items.sort(key=lambda i: to_min(i.get("start")) or 0)
         out.append({"date": d.isoformat(), "free_hours": db.cap(d) if d >= db.today else 0,
@@ -356,6 +369,8 @@ def describe(t: dict[str, Any], by_id: dict[str, dict]) -> str:
         line += f"，需要先完成 {'、'.join(deps)}"
     if t.get("notes"):
         line += f"，備註：{t['notes']}"
+    if t.get("postponed"):
+        line += f"，已經延期 {t['postponed']} 次"
     if t.get("done"):
         line += "（已完成）"
     return line
@@ -390,7 +405,10 @@ def context(body: dict[str, Any]) -> str:
             f"不可用日期：{'、'.join(s.get('blocked_dates') or []) or '無'}\n"
             f"【任務清單】（有截止日，由你安排什麼時候做）\n" + ("\n".join(lines) or "（沒有任務）") + "\n"
             f"【課表】（每週固定）\n" + ("\n".join(classes) or "（沒有課表）") + "\n"
-            f"【活動與考試】（單次固定行程）\n" + ("\n".join(events) or "（沒有活動）"))
+            f"【活動與考試】（單次固定行程）\n" + ("\n".join(events) or "（沒有活動）")
+            + ("\n【接下來 7 天 AI 排的時段】\n" + "\n".join(
+                f"- {s.get('date')} {s.get('start')}-{s.get('end')} [{s.get('task_id')}] {s.get('title', '')}"
+                for s in body.get("schedule") if isinstance(s, dict)) if body.get("schedule") else ""))
 
 
 def log(entry: dict[str, Any]) -> None:
@@ -460,7 +478,7 @@ async def index(_: Request) -> FileResponse:
 
 
 async def status(_: Request) -> JSONResponse:
-    return JSONResponse({"ai": llm is not None, "model": MODEL, "today": date.today().isoformat()})
+    return JSONResponse({"ai": llm is not None, "model": MODEL, "today": date.today().isoformat(), "version": SERVER_VERSION})
 
 
 async def breakdown(request: Request) -> JSONResponse:
@@ -491,7 +509,7 @@ async def plan(request: Request) -> JSONResponse:
         return JSONResponse(result)
     data = result["data"]
     warnings = [str(w) for w in data.get("warnings") or [] if w] if isinstance(data.get("warnings"), list) else []
-    return JSONResponse({"ok": True, "days": validate_plan(db, days, data), "summary": str(data.get("summary") or ""),
+    return JSONResponse({"ok": True, "days": validate_plan(db, days, data, already), "summary": str(data.get("summary") or ""),
                          "warnings": warnings, "raw": result["raw"], "latency_s": result["latency_s"],
                          "tokens": result.get("tokens")})
 
@@ -544,4 +562,5 @@ if __name__ == "__main__":
     print(f"[LLM] {MODEL if llm else '未設定'}")
     print(f"打開瀏覽器：{url}")
     threading.Timer(1.5, webbrowser.open, args=[url]).start()  # open the page once the server is up
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    # reload：改了 .py 存檔就自動重新載入，不用手動重開伺服器
+    uvicorn.run("s1_web:app", host="127.0.0.1", port=port, reload=True, app_dir=str(ROOT), reload_dirs=[str(ROOT)])
