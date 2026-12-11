@@ -11,6 +11,11 @@ __pycache__/
 
 # Personal data written while running
 task_planner/planner_data.json
+task_planner/planner_data.mine.json
+task_planner/planner_data.v1.json
+task_planner/group_data.json
+task_planner/audit_log.jsonl
+docs/verification_tests/s2_eval_out.txt
 task_planner_s1/s1_log.jsonl
 *.log
 
@@ -20,3 +25,6 @@ docs/*.pdf
 # Editors / OS
 .DS_Store
 Thumbs.db
+
+# 課程投影片是老師的教材，不放進公開 repo
+slides/

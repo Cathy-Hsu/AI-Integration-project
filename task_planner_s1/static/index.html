@@ -257,12 +257,22 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 .thinking{text-align:center;padding:20px;color:var(--ink-soft)}
 .thinking svg{width:100px}
 .deps{display:flex;flex-direction:column;gap:2px;max-height:150px;overflow:auto;border:var(--line);border-radius:var(--r-s);padding:6px 10px}
-#toast{position:fixed;left:50%;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);transform:translateX(-50%);z-index:10;border:var(--line);border-radius:999px;
+#toast{inset:auto;margin:0;position:fixed;left:50%;bottom:calc(var(--nav-h) + var(--safe-b) + 14px);transform:translateX(-50%);z-index:10;border:var(--line);border-radius:999px;
   background:var(--paper);padding:8px 18px;box-shadow:0 8px 24px rgba(150,110,110,.18);font-size:.9rem;
   width:max-content;max-width:calc(min(var(--app-w),100vw) - 32px);display:none}
 #toast.show{display:block;animation:toastIn .45s ease-out}
 #toast.bad{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+/* .field 等有自己的 display，會蓋掉 hidden 屬性，所以統一強制隱藏 */
+[hidden]{display:none !important}
+/* 新增任務後的 AI 排程建議 */
+.prows{display:flex;flex-direction:column}
+.prow{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr) minmax(0,.7fr) 32px;gap:6px;align-items:center;padding:10px 0;border-bottom:1px dashed var(--line-c)}
+.prow select{grid-column:1/4}
+.prow input[type=date]{grid-column:1}
+.prow input{padding:7px 6px}
+.prow input[type=time]::-webkit-calendar-picker-indicator{display:none}
+.prow [data-pf=end]{grid-column:3/5}
 
 /* ===== soft layout: borderless pastel cards, an illustrated banner per page, stitched accents ===== */
 .top{border-bottom:0;background:rgba(250,246,241,.85)}
@@ -294,7 +304,9 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 .dayhead{padding-top:8px}
 .dayacts{display:flex;gap:8px;align-items:flex-start}
 /* × 放在視窗最右上角 */
-.closeround{position:absolute;top:10px;right:12px;width:26px;height:26px;border-radius:50%;border:0;background:var(--line-c);color:var(--ink-soft);font-size:1.1rem;line-height:1;cursor:pointer;display:grid;place-items:center;padding-bottom:3px}
+/* × 浮在白色視窗外面、右上方的暗色背景上 */
+#dayDlg{overflow:visible}
+.closeround{position:absolute;top:-46px;right:12px;width:34px;height:34px;box-shadow:0 2px 10px rgba(0,0,0,.18);border-radius:50%;border:0;background:var(--paper);color:var(--ink);font-size:1.1rem;line-height:1;cursor:pointer;display:grid;place-items:center;padding-bottom:3px}
 .closeround:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
 .addround{flex:none;width:44px;height:44px;border-radius:50%;border:0;background:var(--rose-d);color:#fff;font-size:1.6rem;line-height:1;cursor:pointer;
   box-shadow:0 4px 12px rgba(185,128,138,.35);display:grid;place-items:center;padding-bottom:3px}
@@ -315,8 +327,6 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 .donegroup{list-style:none}
 .donegroup summary{font-size:.86rem;color:var(--rose-dd);cursor:pointer;padding:6px 2px}
 .donegroup .tasks{margin-top:8px}
-.ag.bad{opacity:.75}
-.ag.bad .ttl{text-decoration:line-through}
 .ag .why{display:block;font-size:.72rem;color:var(--rose-dd);text-decoration:none}
 .ag .why.fx{color:var(--ink-soft)}
 .warns{list-style:none;margin:10px 0 0;padding:8px 12px;border-radius:14px;background:#FCEDEE;font-size:.82rem;color:var(--rose-dd)}
@@ -614,8 +624,8 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
 </dialog>
 
 <dialog id="dayDlg" aria-labelledby="dayH">
+  <button class="closeround" type="button" id="dayClose" aria-label="關閉">×</button>
   <div class="dlg daysheet">
-    <button class="closeround" type="button" id="dayClose" aria-label="關閉">×</button>
     <div class="dayhead">
       <div><h2 id="dayH"></h2><small id="daySub"></small></div>
       <div class="dayacts">
@@ -706,7 +716,21 @@ body.chat-mode .top,body.chat-mode .tabbar{display:none}
   </div>
 </dialog>
 
-<div id="toast" role="status" aria-live="polite"></div>
+<dialog id="propDlg" aria-labelledby="propH">
+  <div class="dlg">
+    <h2 id="propH">AI 排程建議</h2>
+    <div id="propBody"></div>
+    <div class="dlg-foot">
+      <button class="btn" type="button" id="propDrop">先不要這件事</button>
+      <button class="btn yellow" type="button" id="propAdd">＋ 加一段</button>
+      <button class="btn purple" type="button" id="propRetry">重新排</button>
+      <button class="btn pink" type="button" id="propOk">確定</button>
+    </div>
+  </div>
+</dialog>
+
+<!-- popover 會在最上層，對話框開著時提示也看得到 -->
+<div id="toast" popover="manual" role="status" aria-live="polite"></div>
 
 <script>
 const $ = s => document.querySelector(s);
@@ -779,6 +803,9 @@ S.events ||= []; S.classes ||= [];
 S.settings.day_start ||= "09:00"; S.settings.day_end ||= "23:00";
 // 排程改成有時段（start、end），舊格式的排程結果直接丟掉重排
 if (S.v !== 4) { S.v = 4; S.plans = {}; }
+/* System 1 照單全收 AI 排的時段：程式標的「不合法」不劃掉，照常顯示（擋錯是 System 2 的事） */
+const trustAI = days => (days || []).map(d => d && Array.isArray(d.items) ? {...d, items: d.items.map(({bad, ...a}) => a)} : d);
+for (const p of Object.values(S.plans || {})) if (p?.days) p.days = trustAI(p.days);
 const save = () => { try { localStorage.setItem(LS_KEY, JSON.stringify(S)); } catch (e) {} };
 const today = () => S.settings.today || realToday();
 let AI = false, view = "week", selected = today(), filter = "all", page = null, fixTab = "class";
@@ -789,6 +816,22 @@ const kidsOf = id => S.tasks.filter(t => t.parent === id);
 const fullName = t => t.parent && byId(t.parent) ? `${byId(t.parent).title} › ${t.title}` : t.title;
 const nextId = (list, p) => p + (Math.max(0, ...list.map(x => +String(x.id).slice(1) || 0)) + 1);
 const newId = () => nextId(S.tasks, "t");
+/* AI 拆步驟常給出已經過去（例如昨天）或晚於任務截止的日期，排程 AI 看到就整週都不排；限制在今天～任務截止日之間 */
+function clampDue(d, parentDue) {
+  const td = today();
+  let x = isDate(d) ? d : isDate(parentDue) ? parentDue : td;
+  if (isDate(parentDue) && x > parentDue) x = parentDue;
+  return x < td ? td : x;
+}
+// 之前存下來、日期已經過去的步驟也修正，修了就讓排程過期、請 AI 重排
+{
+  let fixed = 0;
+  for (const k of S.tasks) if (k.parent && !k.done && isDate(k.due)) {
+    const due = clampDue(k.due, S.tasks.find(p => p.id === k.parent)?.due);
+    if (due !== k.due) { k.due = due; fixed++; }
+  }
+  if (fixed) S.rev++;
+}
 const fixedOn = day => [
   ...S.classes.filter(c => (+c.weekday % 7) === D(day).getDay()).map(c => ({...c, type: "class"})),
   ...S.events.filter(e => e.date === day).map(e => ({...e, type: e.kind === "exam" ? "exam" : "event"})),
@@ -920,7 +963,7 @@ async function loadPlan(ws, force = false) {
     if (r.ok) {
       // 重排只換掉今天以後的安排：過去的日子照舊（做完、沒做完的紀錄都留著），今天已經按掉的也留著
       const old = S.plans[ws]?.days || [], td = today();
-      const days = (Array.isArray(r.days) ? r.days : []).map(d => {
+      const days = trustAI(Array.isArray(r.days) ? r.days : []).map(d => {
         const prev = old.find(o => o.date === d.date);
         if (!prev) return d;
         if (d.date < td) return prev;
@@ -1132,7 +1175,7 @@ function renderDetail(anim = true) {
   const work = x.items.filter(a => !a?.done || a?.bad).map(a => {
     const t = byId(a?.task_id);
     return `<li class="ag k-${t?.kind || "other"} ${a.bad ? "bad" : ""}"><span class="tm">${a.start ? `${esc(a.start)}–${esc(a.end)}` : fmtH(a?.hours)}</span>
-      <span class="ttl">${esc(a?.title || (t ? fullName(t) : a?.task_id))}${a.bad ? `<span class="why">✕ ${esc(a.bad)}（不算進時數）</span>` : a.fixed ? `<span class="why fx">${esc(a.fixed)}</span>` : ""}</span></li>`;
+      <span class="ttl">${esc(a?.title || (t ? fullName(t) : a?.task_id))}${a.fixed ? `<span class="why fx">${esc(a.fixed)}</span>` : ""}</span></li>`;
   });
   let aiPart;
   if (p?.error) aiPart = `<p class="soft" style="font-size:.85rem">AI 排程失敗：${esc(p.error)}</p>${rawBlock(p.raw)}`;
@@ -1193,7 +1236,10 @@ function renderToday() {
   const timeline = [...fixed, ...work].sort((a, b) => a.at - b.at).map(r => r.html);
   const status = planBusy(monday(td)) && !p ? "AI 正在安排今天…" : x.blocked ? "今天設為整天不可用，好好休息。"
     : p?.error ? "AI 今天的排程失敗了，可以到行事曆重試。" : !p ? (AI ? "今天還沒排程，按下面的按鈕請 AI 排。" : "尚未設定 AI 金鑰") : p.rev !== S.rev ? (planBusy(monday(td)) ? "AI 正在重新排…" : "有新的任務或行程，按「重新排程」讓 AI 重新排。")
-    : x.dd && !(x.dd.slots || []).length ? "今天剩下的時間沒有空檔了（課、活動或已經超過作息時間），明天再繼續。" : "今天沒有排要做的事。";
+    : x.dd && !(x.dd.slots || []).length ? "今天剩下的時間沒有空檔了（課、活動或已經超過作息時間），明天再繼續。"
+    // AI 有時整週一件都不排，只丟警告；不要說成「沒事要做」
+    : !(p.days || []).some(d => d?.items?.length) && S.tasks.some(t => !t.done && !kidsOf(t.id).length && isDate(t.due) && t.due >= td)
+      ? `AI 這週一件工作都沒排${p.warnings?.length ? `（它說：${esc(p.warnings[0])}）` : ""}。</p><p class="aistat"><span></span><button class="btn sm pink" type="button" data-redo="排程">請 AI 重新排</button>` : "今天沒有排要做的事。";
   const next = S.tasks.filter(t => !t.parent && !t.done && isDate(t.due) && t.due >= td).sort((a, b) => a.due.localeCompare(b.due))[0];
   const left = next ? diff(td, next.due) : 0;
   const missed = missedWork();
@@ -1326,10 +1372,13 @@ function renderChecks() {
 
 /* ---------- breakdown dialog ---------- */
 let draft = null;
-async function openBreakdown(taskId) {
+/* fresh：剛新增的任務，步驟先給使用者確認，確認後才排程 */
+async function openBreakdown(taskId, fresh = false) {
   const t = byId(taskId);
-  draft = {taskId, rows: [], kind: t.kind};
-  $("#breakH").textContent = `拆解「${t.title}」`;
+  draft = {taskId, rows: [], kind: t.kind, fresh};
+  if (fresh) breaking.add(taskId);  // 確認前先不要自動排程
+  $("#breakH").textContent = fresh ? `AI 幫「${t.title}」拆好的步驟` : `拆解「${t.title}」`;
+  $("#breakApply").textContent = fresh ? "確認，開始排程" : "套用到排程";
   $("#breakBody").innerHTML = `<div class="thinking">${BUD()}<div>AI 正在細細思考步驟<span class="typing"><span></span><span></span><span></span></span></div></div>`;
   setBreakBtns(true);
   if (!$("#breakDlg").open) $("#breakDlg").showModal();
@@ -1337,8 +1386,11 @@ async function openBreakdown(taskId) {
     const r = await api("/api/breakdown", {task_id: taskId});
     const steps = r.ok && Array.isArray(r.data.steps) ? r.data.steps.filter(s => s && typeof s === "object") : null;
     if (!steps?.length) { $("#breakBody").innerHTML = `<p>拆解失敗：${esc(r.error || "AI 沒有給出步驟")}</p>${rawBlock(r.raw)}`; return; }
-    draft.rows = steps.map(s => ({title: String(s.title ?? ""), hours: +s.hours || 1, due: String(s.due ?? ""),
+    draft.rows = steps.map(s => ({title: String(s.title ?? ""), hours: +s.hours || 1, due: clampDue(String(s.due ?? ""), t.due),
       depends_on: Array.isArray(s.depends_on) ? s.depends_on.map(Number).filter(Number.isInteger) : []}));
+    // 新增時有填時數，就把各步驟按比例調成加起來剛好那麼多
+    const sum = draft.rows.reduce((s, x) => s + x.hours, 0);
+    if (fresh && t.hours && sum) draft.rows = draft.rows.map(x => ({...x, hours: Math.max(0.5, Math.round(x.hours * t.hours / sum * 2) / 2)}));
     draft.raw = r.raw; draft.latency = r.latency_s;
     drawDraft();
   } catch (e) {
@@ -1362,10 +1414,23 @@ function drawDraft() {
 function applyBreakdown() {
   const rows = draft.rows.filter(r => r.title.trim());
   if (!rows.length) return toast("至少要有一個步驟", true);
-  saveSteps(byId(draft.taskId), rows);
+  const {taskId, fresh} = draft;
+  saveSteps(byId(taskId), rows);
+  draft.fresh = false;
+  breaking.delete(taskId);
   $("#breakDlg").close();
   changed("已拆解完成，按「重新排程」更新計畫");
+  if (fresh) proposeSchedule(taskId, false);  // 步驟確認了，接著排時間給使用者確認
 }
+/* 剛新增的任務沒按確認就關掉：保留任務、不拆步驟，照一般流程排 */
+$("#breakDlg").addEventListener("close", () => {
+  if (!draft?.fresh) return;
+  const t = byId(draft.taskId);
+  draft.fresh = false;
+  breaking.delete(draft.taskId);
+  if (t && !t.hours) t.hours = 6;
+  changed(t ? `已加入「${t.title}」，沒有拆步驟` : "");
+});
 /* 新增「要完成的事」後，AI 在背景拆步驟、估時數；拆好之前先不排程 */
 const breaking = new Set();
 async function autoBreakdown(id) {
@@ -1397,6 +1462,106 @@ async function autoBreakdown(id) {
     toast("連線失敗，請確認 s1_web.py 正在執行", true);
   }
 }
+/* 新增「要完成的事」後：馬上拆解、把今天到截止日的每一週都排好，跳出建議讓使用者確認 */
+let proposing = null;
+async function proposeSchedule(id, rebreak = true) {
+  const t = byId(id);
+  if (!t) return;
+  proposing = id;
+  $("#propH").textContent = `幫「${t.title}」排時間`;
+  $("#propBody").innerHTML = `<div class="thinking">${BUD()}<div>${rebreak ? "AI 正在拆步驟、排進截止前的空檔" : "AI 正在把步驟排進截止前的空檔"}<span class="typing"><span></span><span></span><span></span></span></div></div>`;
+  $("#propOk").disabled = $("#propRetry").disabled = $("#propAdd").disabled = true;
+  if (!$("#propDlg").open) $("#propDlg").showModal();
+  if (rebreak) await autoBreakdown(id);
+  if (proposing !== id || !byId(id)) return;
+  clearTimeout(autoTimer);  // 下面自己排，不用 changed() 再排一次
+  const weeks = [];
+  for (let ws = monday(today()); ws <= monday(t.due || today()) && weeks.length < 6; ws = add(ws, 7)) weeks.push(ws);
+  for (const ws of weeks) await loadPlan(ws, true);  // 一週一週排，後面的週才知道前面排了多少
+  if (proposing !== id) return;
+  renderProposal(id, weeks);
+  runCheck(true);
+}
+/* AI 排好的時段先放進草稿，使用者可以改日期、時間、步驟，刪掉或加一段，按確定才寫回排程 */
+let prop = null;
+function renderProposal(id, weeks) {
+  const t = byId(id), ids = new Set([id, ...kidsOf(id).map(k => k.id)]), rows = [];
+  for (const ws of weeks) for (const d of S.plans[ws]?.days || [])
+    for (const a of d?.items || []) if (ids.has(a?.task_id) && !a.done) rows.push({task_id: a.task_id, date: d.date, start: a.start, end: a.end});
+  prop = {id, weeks, rows, errs: weeks.map(ws => S.plans[ws]?.error).filter(Boolean),
+    warns: weeks.flatMap(ws => S.plans[ws]?.warnings || []).filter(w => String(w).includes(t.title))};
+  drawProposal();
+  $("#propOk").disabled = $("#propRetry").disabled = $("#propAdd").disabled = false;
+}
+const propSteps = () => { const kids = kidsOf(prop.id); return kids.length ? kids : [byId(prop.id)]; };
+const propSum = () => prop.rows.reduce((s, r) => s + Math.max(0, mins(r.end) - mins(r.start)) / 60, 0);
+function propSumText() {
+  const t = byId(prop.id), sum = propSum(), short = (+t.hours || 0) - sum;
+  return `${md(t.due)} 截止 · 共 ${fmtH(t.hours)} · 目前排了 ${fmtH(sum)}${short > 0.05 ? `，<b>還差 ${fmtH(short)}</b>` : ""}`;
+}
+function drawProposal() {
+  const steps = propSteps();
+  $("#propBody").innerHTML = `<p class="hint" id="propSum">${propSumText()}</p>`
+    + (prop.rows.length ? `<div class="prows">${prop.rows.map((r, i) => `
+      <div class="prow">
+        <select class="inp" data-pf="task_id" data-i="${i}" aria-label="第 ${i + 1} 段做哪一步">${steps.map(s => `<option value="${s.id}" ${s.id === r.task_id ? "selected" : ""}>${esc(s.title)}</option>`).join("")}</select>
+        <button class="btn icon sm" type="button" data-prm="${i}" aria-label="刪除第 ${i + 1} 段">×</button>
+        <input class="inp" type="date" value="${esc(r.date)}" data-pf="date" data-i="${i}" aria-label="第 ${i + 1} 段日期">
+        <input class="inp" type="time" value="${esc(r.start)}" data-pf="start" data-i="${i}" aria-label="第 ${i + 1} 段開始">
+        <input class="inp" type="time" value="${esc(r.end)}" data-pf="end" data-i="${i}" aria-label="第 ${i + 1} 段結束">
+      </div>`).join("")}</div>`
+      : `<p>AI 沒有排出任何時段${prop.errs.length ? `：${esc(prop.errs[0])}` : ""}，可以按「重新排」或自己「＋ 加一段」</p>`)
+    + prop.warns.map(w => `<p class="hint">⚠ ${esc(w)}</p>`).join("");
+}
+$("#propBody").addEventListener("input", e => {
+  const el = e.target.closest("[data-pf]");
+  if (!el || !prop) return;
+  prop.rows[+el.dataset.i][el.dataset.pf] = el.value;
+  $("#propSum").innerHTML = propSumText();
+});
+$("#propBody").addEventListener("click", e => {
+  const b = e.target.closest("[data-prm]");
+  if (b && prop) { prop.rows.splice(+b.dataset.prm, 1); drawProposal(); }
+});
+$("#propAdd").onclick = () => {
+  if (!prop) return;
+  const last = prop.rows.at(-1), d = last ? add(last.date, 1) : today();
+  prop.rows.push({task_id: propSteps()[0].id, date: byId(prop.id).due && d > byId(prop.id).due ? byId(prop.id).due : d, start: "19:00", end: "20:00"});
+  drawProposal();
+};
+$("#propOk").onclick = () => {
+  if (!prop) return $("#propDlg").close();
+  const bad = prop.rows.findIndex(r => !isDate(r.date) || !r.start || !r.end || mins(r.end) <= mins(r.start));
+  if (bad >= 0) return toast(`第 ${bad + 1} 段的日期或時間不對（結束要晚於開始）`, true);
+  // 把這個任務原本排的時段拿掉，換成使用者確認過的
+  const ids = new Set([prop.id, ...kidsOf(prop.id).map(k => k.id)]);
+  for (const p of Object.values(S.plans)) for (const d of p?.days || [])
+    if (d?.items && d.date >= today()) d.items = d.items.filter(a => a.done || !ids.has(a.task_id));
+  for (const r of prop.rows) {
+    const ws = monday(r.date), p = S.plans[ws] ||= {rev: S.rev, days: [], summary: "", warnings: []};
+    let d = (p.days ||= []).find(x => x?.date === r.date);
+    if (!d) p.days.push(d = {date: r.date, items: []});
+    d.items = [...(d.items || []), {task_id: r.task_id, title: fullName(byId(r.task_id)), start: r.start, end: r.end,
+      hours: (mins(r.end) - mins(r.start)) / 60}].sort((a, b) => mins(a.start) - mins(b.start));
+  }
+  prop = null;
+  save(); render();
+  $("#propDlg").close();
+  toast("已排進行事曆");
+};
+$("#propRetry").onclick = () => proposing && proposeSchedule(proposing, false);
+$("#propDrop").onclick = () => {
+  const t = byId(proposing);
+  proposing = null;
+  $("#propDlg").close();
+  if (!t) return;
+  const doomed = new Set([t.id, ...kidsOf(t.id).map(k => k.id)]);
+  S.tasks = S.tasks.filter(x => !doomed.has(x.id));
+  S.tasks.forEach(x => x.depends_on = (x.depends_on || []).filter(d => !doomed.has(d)));
+  changed(`已移除「${t.title}」`);
+};
+$("#propDlg").addEventListener("close", () => { proposing = null; prop = null; });
+
 function saveSteps(parent, rows) {
   const old = new Set(kidsOf(parent.id).map(k => k.id));
   S.tasks = S.tasks.filter(t => !old.has(t.id));
@@ -1405,7 +1570,7 @@ function saveSteps(parent, rows) {
   rows.forEach((r, i) => {
     const id = newId();
     ids.push(id);
-    S.tasks.push({id, title: r.title.trim(), kind: parent.kind, due: r.due || parent.due, hours: +r.hours || 1, parent: parent.id,
+    S.tasks.push({id, title: r.title.trim(), kind: parent.kind, due: clampDue(r.due, parent.due), hours: +r.hours || 1, parent: parent.id,
       depends_on: r.depends_on.filter(d => d >= 0 && d < i).map(d => ids[d]), done: false, notes: ""});
   });
   parent.hours = rows.reduce((s, r) => s + (+r.hours || 0), 0);
@@ -1593,7 +1758,9 @@ function toast(msg, bad = false) {
   const t = $("#toast");
   t.textContent = msg; t.className = ""; void t.offsetWidth;
   t.className = `show ${bad ? "bad" : ""}`;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.className = "", 3200);
+  // 重新 show 一次，才會疊在最新打開的對話框上面
+  try { t.hidePopover(); t.showPopover(); } catch (e) {}
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.className = ""; try { t.hidePopover(); } catch (e) {} }, 3200);
 }
 const osReduce = matchMedia("(prefers-reduced-motion: reduce)");
 function motionReduced() {
@@ -1674,7 +1841,8 @@ $("#fixForm").addEventListener("submit", e => {
   e.preventDefault();
   const f = e.target, type = f.querySelector("[name=type]:checked").value, title = f.title.value.trim();
   if (["class", "event", "exam"].includes(type) && mins(f.end.value) <= mins(f.start.value))
-    return toast("結束時間要晚於開始時間", true);
+    // 「上午 12:00」是半夜，常被當成中午
+    return toast(mins(f.end.value) < 60 ? "結束時間是半夜 12 點；中午 12 點請選「下午 12:00」" : "結束時間要晚於開始時間", true);
   if (type === "off") {
     const blocked = S.settings.blocked_dates || [];
     if (!blocked.includes(f.date.value)) S.settings.blocked_dates = [...blocked, f.date.value];
@@ -1690,7 +1858,7 @@ $("#fixForm").addEventListener("submit", e => {
     f.title.value = ""; f.notes.value = ""; f.due_hours.value = "";
     $("#fixDlg").close();
     changed(`已加入「${title}」，${md(t.due)} 截止`);
-    return autoBreakdown(t.id);
+    return AI ? openBreakdown(t.id, true) : autoBreakdown(t.id);
   }
   if (type === "class") {
     const wds = [...f.querySelectorAll("[name=wd]:checked")].map(x => +x.value);
@@ -1837,7 +2005,7 @@ $("#editForm").addEventListener("submit", e => {
 });
 
 $("#breakCancel").onclick = () => $("#breakDlg").close();
-$("#breakRetry").onclick = () => openBreakdown(draft.taskId);
+$("#breakRetry").onclick = () => openBreakdown(draft.taskId, draft.fresh);
 $("#breakAddRow").onclick = () => {
   const last = draft.rows.length - 1;
   draft.rows.push({title: "新的步驟", hours: 1, due: draft.rows[last]?.due || byId(draft.taskId).due, depends_on: last >= 0 ? [last] : []});

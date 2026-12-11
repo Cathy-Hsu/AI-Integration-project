@@ -1,45 +1,68 @@
-"""Planning core: breakdown templates, scheduling and checks.
+"""Bloomly v2 核心邏輯：行事曆（固定）、目標（要完成的）、讀書時段（AI 排進空檔）。
 
-Pure functions over plain dicts (no I/O) so the MCP server and tests share one logic.
-Hours are scheduled in half-hour units to avoid float drift.
+全部是確定性的純函式，不呼叫 LLM：同樣的輸入永遠得到同樣的排程與檢查結果，可以寫測試驗證。
+LLM 只負責理解使用者的話、提議目標的階段名稱，數字和日期都由這裡計算。
 """
 from __future__ import annotations
 
 import math
 import re
 from collections import defaultdict
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
-KINDS = {"report": "報告", "exam": "考試", "event": "活動", "other": "其他"}
-DEFAULT_HOURS = {"report": 12, "exam": 10, "event": 4, "other": 6}
-DEFAULT_SETTINGS = {"today": None, "weekday_hours": 3.0, "weekend_hours": 5.0,
-                    "max_task_hours_per_day": 3.0, "blocked_dates": []}
-TEMPLATES = {
-    "report": [("確認題目與評分標準", 0.08), ("蒐集與閱讀資料", 0.25), ("整理大綱", 0.12),
-               ("撰寫初稿", 0.30), ("修改與潤飾", 0.17), ("格式檢查與繳交", 0.08)],
-    "exam": [("整理考試範圍與重點", 0.10), ("複習章節內容", 0.40), ("練習題與考古題", 0.30),
-             ("錯題回顧", 0.12), ("考前總複習", 0.08)],
-    "event": [("確認時間地點與分工", 0.20), ("準備物品與資料", 0.45), ("彩排與最終確認", 0.35)],
-    "other": [("規劃與確認需求", 0.25), ("執行主要工作", 0.55), ("檢查與收尾", 0.20)],
+EVENT_KINDS = {"class": "課", "exam": "考試", "event": "活動"}
+GOAL_TYPES = {"deadline": "有截止日", "weekly": "每週目標"}
+PRIORITIES = {"high": "重要", "normal": "一般", "low": "可延後"}
+PRIORITY_RANK = {"high": 0, "normal": 1, "low": 2}
+WEEKDAYS = "一二三四五六日"
+DEFAULT_SETTINGS: dict[str, Any] = {
+    "today": None,
+    "weekday_window": ["18:00", "23:00"],   # 平日可以讀書的時間範圍
+    "weekend_window": ["10:00", "22:00"],   # 週末可以讀書的時間範圍
+    "weekday_hours": 3.0,                   # 平日每天最多排幾小時
+    "weekend_hours": 5.0,
+    "max_goal_hours_per_day": 2.0,          # 同一個目標一天最多幾小時
+    "session_minutes": 90,                  # 一段讀書時段的長度
+    "blocked_dates": [],
 }
-HORIZON_DAYS = 180
+HORIZON_DAYS = 120        # 有截止日的目標最多往後排幾天
+WEEKLY_HORIZON_DAYS = 27  # 每週目標往後排幾天（含本週共約 4 週）
+STEP = 30                 # 時段以 30 分鐘為單位
+MISSED_LOOKBACK = 7       # 「沒做到」只看最近 7 天
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
+STAGE_TEMPLATES = {
+    "exam": [("整理重點", 3), ("題型練習", 3), ("模擬考", 2), ("錯題檢討", 2)],
+    "report": [("確認題目、找資料", 3), ("整理大綱", 2), ("寫初稿", 4), ("修改與定稿", 2)],
+    "default": [("準備", 2), ("主要進行", 5), ("收尾檢查", 2)],
+}
+EXAM_WORDS = re.compile(r"考|測驗|期中|期末|多益|toeic|ielts|托福|toefl|檢定|證照|日檢|jlpt|全民英檢|gept|國考|"
+                        r"exam|midterm|final|quiz|test", re.I)
+# 「作業系統」是課名不是作業；「期末報告」是報告不是考試 → 報告關鍵字先比
+REPORT_WORDS = re.compile(r"報告|作業(?!系統)|專題|論文|企劃|簡報|心得|project|paper|report|essay|homework", re.I)
+KIND_FLAVOR = {"exam": "exam", "report": "report", "other": "default"}
+FAMILIARITY = {"good": 0.6, "normal": 1.0, "weak": 1.6}  # 很熟／普通／不太熟 → 每單元時數倍率
+FAMILIARITY_LABEL = {"good": "很熟", "normal": "普通", "weak": "不太熟"}
+UNIT_RATE = {"exam": 1.5, "report": 2.0, "default": 1.5}  # 沒有紀錄時，每章／每單元的預設時數
+DEFAULT_TOTAL = {"exam": 20.0, "report": 12.0, "default": 10.0}
 
-# ---------- small helpers ----------
 
-def parse_date(value: str) -> date:
-    if not isinstance(value, str) or not DATE_RE.match(value):
-        raise ValueError(f"日期格式需為 YYYY-MM-DD：{value!r}")
-    return date.fromisoformat(value)
+# ---------- 基本工具 ----------
+
+def parse_date(value: Any) -> date:
+    text = str(value or "").strip()
+    if not DATE_RE.match(text):
+        raise ValueError(f"日期格式要是 YYYY-MM-DD：{value!r}")
+    return date.fromisoformat(text)
 
 
-def check_time(value: str) -> str:
-    if value and not TIME_RE.match(value):
-        raise ValueError(f"時間格式需為 HH:MM：{value!r}")
-    return value
+def check_time(value: Any) -> str:
+    text = str(value or "").strip()
+    if not TIME_RE.match(text):
+        raise ValueError(f"時間格式要是 HH:MM（24 小時制）：{value!r}")
+    return text
 
 
 def minutes(hhmm: str) -> int:
@@ -47,341 +70,741 @@ def minutes(hhmm: str) -> int:
     return int(h) * 60 + int(m)
 
 
+def hhmm(total: int) -> str:
+    return f"{total // 60:02d}:{total % 60:02d}"
+
+
 def get_today(settings: dict[str, Any]) -> date:
     return parse_date(settings["today"]) if settings.get("today") else date.today()
 
 
-def to_units(hours: float) -> int:
-    return max(0, round(float(hours) * 2))
+def md(iso: str) -> str:
+    d = date.fromisoformat(iso)
+    return f"{d.month}/{d.day}（{WEEKDAYS[d.weekday()]}）"
 
 
-def children_map(tasks: list[dict]) -> dict[str, list[str]]:
-    kids: dict[str, list[str]] = defaultdict(list)
-    for t in tasks:
-        if t.get("parent"):
-            kids[t["parent"]].append(t["id"])
-    return kids
+def round_half(hours: float) -> float:
+    return math.ceil(hours * 2 - 1e-9) / 2
 
 
-def effective_due(t: dict, by_id: dict[str, dict]) -> str | None:
-    seen = set()
-    while t and t["id"] not in seen:
-        if t.get("due"):
-            return t["due"]
-        seen.add(t["id"])
-        t = by_id.get(t.get("parent") or "")
+def session_hours(s: dict) -> float:
+    return (minutes(s["end"]) - minutes(s["start"])) / 60
+
+
+def goal_flavor(title: str, kind: str | None = None) -> str:
+    """目標種類：使用者選的 kind 優先；沒選才從名稱猜。"""
+    if kind in KIND_FLAVOR:
+        return KIND_FLAVOR[kind]
+    if REPORT_WORDS.search(title):
+        return "report"
+    if EXAM_WORDS.search(title):
+        return "exam"
+    return "default"
+
+
+def guess_kind(title: str) -> str:
+    return {"exam": "exam", "report": "report"}.get(goal_flavor(title), "other")
+
+
+# ---------- 範圍與時數估算 ----------
+
+CN_DIGITS = {"零": 0, "一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
+_N = r"(\d{1,3}|[一二兩三四五六七八九十]{1,3})"
+_PRE = r"(ch(?:apter)?|chap|第|lesson|l|unit|u|lec(?:ture)?|week|w)"
+_SUF = r"(章|課|講|回|單元|週)?"
+UNIT_RANGE = re.compile(_PRE + r"\s*\.?\s*" + _N + r"\s*" + _SUF + r"\s*(?:-|–|—|~|～|至|到|to)\s*"
+                        + _PRE + r"?\s*\.?\s*" + _N + r"\s*" + _SUF, re.I)
+UNIT_ONE = re.compile(_PRE + r"\s*\.?\s*" + _N + r"\s*" + _SUF, re.I)
+
+
+def _cn_int(text: str) -> int:
+    if text.isdigit():
+        return int(text)
+    if "十" in text:
+        left, _, right = text.partition("十")
+        return CN_DIGITS.get(left, 1) * 10 + CN_DIGITS.get(right, 0)
+    return CN_DIGITS.get(text, 0)
+
+
+def _unit_label(prefix: str, suffix: str | None, n: int) -> str:
+    p, s = (prefix or "").lower(), suffix or ""
+    if p in ("lesson", "l") or s == "課":
+        return f"L{n}"
+    if p in ("unit", "u") or s == "單元":
+        return f"Unit {n}"
+    if p.startswith("lec") or s in ("講", "回"):
+        return f"第{n}講"
+    if p in ("week", "w") or s == "週":
+        return f"W{n}"
+    return f"Ch{n}"
+
+
+def parse_scope(text: str) -> list[str]:
+    """把考試範圍讀成單元清單：「Ch1-Ch6」「第1~5章」「第三章到第七章」「L1-L10」「Unit 3, 5」，
+    或用頓號／逗號分開的主題（「行程、執行緒、死結」）。讀不出來就回空清單。"""
+    text = str(text or "")[:500]
+    units: list[str] = []
+    taken: list[tuple[int, int]] = []
+    for m in UNIT_RANGE.finditer(text):
+        a, b = _cn_int(m.group(2)), _cn_int(m.group(5))
+        if 0 < a <= b and b - a < 40:
+            units += [_unit_label(m.group(1), m.group(3) or m.group(6), n) for n in range(a, b + 1)]
+            taken.append(m.span())
+    for m in UNIT_ONE.finditer(text):
+        if any(lo <= m.start() < hi for lo, hi in taken):
+            continue
+        if m.group(1).lower() in ("l", "u", "w") and not m.group(3) and not re.match(r"[lLuUwW]\d", m.group(0)):
+            continue
+        n = _cn_int(m.group(2))
+        if 0 < n < 100 and (m.group(3) or m.group(1) != "第"):
+            units.append(_unit_label(m.group(1), m.group(3), n))
+    if not units:
+        parts = [x.strip() for x in re.split(r"[、,，;；\n/]+", text) if x.strip()]
+        if len(parts) >= 2:
+            units = [p[:20] for p in parts]
+    return list(dict.fromkeys(units))[:40]
+
+
+def group_label(units: list[str]) -> str:
+    if len(units) == 1:
+        return units[0]
+    nums = [re.fullmatch(r"(Ch|L|W|Unit )(\d+)", u) for u in units]
+    if all(nums) and len({m.group(1) for m in nums}) == 1:
+        return f"{units[0]}–{nums[-1].group(1)}{nums[-1].group(2)}"
+    return "、".join(units) if len(units) <= 3 else f"{units[0]}…{units[-1]}"
+
+
+def estimate_hours(history: list[dict], title: str, kind: str, units: list[str],
+                   familiarity: str = "normal") -> dict | None:
+    """依範圍估總時數：先找自己過去最像的目標實際花的時間，沒有就用同種類的平均，再沒有用預設值；
+    再依熟悉程度調整。回傳 {hours, per_unit, review, basis}；沒有範圍就回 None。"""
+    if not units:
+        return None
+    flavor = goal_flavor(title, kind)
+    mult = FAMILIARITY.get(familiarity, 1.0)
+    rows = [h for h in history or [] if h.get("units") and h.get("hours")]
+    best, score = None, 0.0
+    q = text_grams(title)
+    for h in rows:
+        g = text_grams(h["title"])
+        sc = len(q & g) / len(q | g) if q | g else 0
+        if sc > score:
+            best, score = h, sc
+    if best and score >= 0.15:
+        rate = best["hours"] / best["units"]
+        basis = f"你上次「{best['title']}」{best['units']} 個單元實際花了 {best['hours']:g} 小時（每單元約 {rate:.1f} 小時）"
+    else:
+        same = [h for h in rows if goal_flavor(h["title"], h.get("kind")) == flavor]
+        if same:
+            rate = sum(h["hours"] for h in same) / sum(h["units"] for h in same)
+            basis = f"你過去 {len(same)} 個同類目標平均每單元 {rate:.1f} 小時"
+        else:
+            rate = UNIT_RATE[flavor]
+            basis = f"預設每單元 {rate:g} 小時（還沒有你自己的紀錄，做完幾個目標後會越估越準）"
+    rate *= mult
+    if familiarity != "normal":
+        basis += f"；你選了「{FAMILIARITY_LABEL[familiarity]}」，乘上 {mult:g}"
+    study = len(units) * rate
+    review = max(1.0, study * 0.3) if flavor == "exam" else max(0.5, study * 0.15)
+    study, review = round_half(study), round_half(review)  # 先各自取整，說明裡的數字加起來才會等於總數
+    return {"hours": study + review, "per_unit": round(rate, 2), "study": study,
+            "review": review, "units": len(units), "basis": basis}
+
+
+def stages_from_units(title: str, kind: str | None, units: list[str], est: dict) -> list[dict]:
+    """有範圍時直接依章節分組成階段（最多 3 組閱讀＋複習），不需要 LLM，也講得出每段在讀什麼。"""
+    flavor = goal_flavor(title, kind)
+    n = len(units)
+    groups = 1 if n <= 2 else 2 if n <= 5 else 3
+    size = math.ceil(n / groups)
+    chunks = [units[i:i + size] for i in range(0, n, size)]
+    verb = {"exam": "讀", "report": "完成", "default": ""}[flavor]
+    out = [{"title": f"{verb} {group_label(c)}".strip(), "hours": round_half(len(c) * est["per_unit"])} for c in chunks]
+    if flavor == "exam":
+        out += [{"title": "考古題與模擬考", "hours": round_half(est["review"] * 0.6)},
+                {"title": "錯題與總複習", "hours": max(0.5, round_half(est["review"] * 0.4))}]
+    else:
+        out.append({"title": "整理與收尾" if flavor == "default" else "修改與定稿", "hours": est["review"]})
+    return out[:5]
+
+
+# ---------- 行事曆 ----------
+
+def occurs_on(e: dict, d: date) -> bool:
+    iso = d.isoformat()
+    if e["kind"] == "class":
+        return (e.get("weekday") == d.weekday() and (not e.get("from") or e["from"] <= iso)
+                and (not e.get("until") or iso <= e["until"]))
+    return e.get("date") == iso
+
+
+def events_on(events: list[dict], d: date) -> list[dict]:
+    return sorted((e for e in events if occurs_on(e, d)), key=lambda e: e["start"])
+
+
+def window(settings: dict, d: date) -> tuple[int, int]:
+    lo, hi = settings["weekend_window" if d.weekday() >= 5 else "weekday_window"]
+    return minutes(lo), minutes(hi)
+
+
+def capacity_minutes(settings: dict, d: date) -> int:
+    if d.isoformat() in settings.get("blocked_dates", []):
+        return 0
+    return int(float(settings["weekend_hours" if d.weekday() >= 5 else "weekday_hours"]) * 60)
+
+
+def day_busy(data: dict, d: date, exclude_event: str | None = None) -> list[tuple[int, int]]:
+    if d.isoformat() in data["settings"].get("blocked_dates", []):
+        return [(0, 24 * 60)]
+    return [(minutes(e["start"]), minutes(e["end"])) for e in events_on(data["events"], d) if e["id"] != exclude_event]
+
+
+def first_fit(lo: int, hi: int, occupied: list[tuple[int, int]], length: int) -> int | None:
+    t = math.ceil(lo / STEP) * STEP
+    while t + length <= hi:
+        end = t + length
+        clash = [e for s, e in occupied if s < end and t < e]
+        if not clash:
+            return t
+        t = max(t + STEP, math.ceil(max(clash) / STEP) * STEP)
     return None
 
 
-def is_appointment(t: dict) -> bool:
-    return bool(t.get("due") and t.get("start_time") and t.get("end_time")) and not t.get("done")
+# ---------- 目標的階段 ----------
 
-
-def appointment_hours(t: dict) -> float:
-    return max(0, minutes(t["end_time"]) - minutes(t["start_time"])) / 60
-
-
-def is_work(t: dict, kids: dict[str, list[str]]) -> bool:
-    return (not kids.get(t["id"]) and t.get("kind") != "event"
-            and not t.get("done") and float(t.get("hours") or 0) > 0)
-
-
-def leaf_ids(tid: str, kids: dict[str, list[str]], seen: set[str] | None = None) -> list[str]:
-    seen = seen if seen is not None else set()
-    if tid in seen:
+def propose_stages(title: str, goal_type: str, due: str | None, total_hours: float | None, today: date,
+                   steps: list[Any] | None = None, kind: str | None = None) -> list[dict]:
+    """把目標拆成 3～5 個階段，依時數比例分配日期。steps 是 LLM 或使用者給的階段（標題＋權重），沒有就用範本。
+    每週目標不分階段（回傳空陣列）。"""
+    if goal_type == "weekly":
         return []
-    seen.add(tid)
-    if not kids.get(tid):
-        return [tid]
-    return [leaf for k in kids[tid] for leaf in leaf_ids(k, kids, seen)]
-
-
-def prerequisites(t: dict, by_id: dict[str, dict], kids: dict[str, list[str]]) -> set[str]:
-    """Leaf tasks that must finish first: own deps plus deps inherited from ancestors."""
-    result: set[str] = set()
-    node, seen = t, set()
-    while node and node["id"] not in seen:
-        seen.add(node["id"])
-        for dep in node.get("depends_on", []):
-            if dep in by_id:
-                result.update(leaf_ids(dep, kids))
-        node = by_id.get(node.get("parent") or "")
-    result.discard(t["id"])
-    return result
-
-
-def capacity_hours(day: date, settings: dict, appt_hours: dict[str, float]) -> float:
-    iso = day.isoformat()
-    if iso in settings.get("blocked_dates", []):
-        return 0.0
-    base = settings["weekend_hours"] if day.weekday() >= 5 else settings["weekday_hours"]
-    return max(0.0, float(base) - appt_hours.get(iso, 0.0))
-
-
-# ---------- breakdown ----------
-
-def propose_breakdown(task: dict, settings: dict, steps: list[dict] | None = None) -> list[dict]:
-    """Return subtasks with milestone due dates spread between today and the task's due date."""
-    total = float(task.get("hours") or 0) or DEFAULT_HOURS.get(task.get("kind", "other"), 6)
-    rows: list[dict] = []
-    if steps:
-        for i, s in enumerate(steps[:10]):
-            title = str(s.get("title", "")).strip()[:40]
-            if not title:
-                continue
-            try:
-                hours = min(40.0, max(0.5, round(float(s.get("hours") or 1) * 2) / 2))
-            except (TypeError, ValueError):
-                hours = 1.0
-            deps = s.get("depends_on")
-            deps = [int(d) for d in deps if isinstance(d, (int, float)) and 0 <= int(d) < i] \
-                if isinstance(deps, list) else ([i - 1] if i else [])
-            rows.append({"title": title, "hours": hours, "depends_on": deps})
-    if not rows:
-        for i, (title, frac) in enumerate(TEMPLATES.get(task.get("kind", "other"), TEMPLATES["other"])):
-            rows.append({"title": title, "hours": max(0.5, round(total * frac * 2) / 2),
-                         "depends_on": [i - 1] if i else []})
-
-    today = get_today(settings)
-    end = parse_date(task["due"]) if task.get("due") else today + timedelta(days=14)
-    if task.get("kind") in ("event", "exam") and end > today:
-        end -= timedelta(days=1)  # prep should be done the day before
-    span = max(0, (end - today).days)
-    grand = sum(r["hours"] for r in rows)
-    cum = 0.0
-    for r in rows:
-        cum += r["hours"]
-        r["due"] = (today + timedelta(days=math.ceil(span * cum / grand))).isoformat() if end >= today \
-            else end.isoformat()
-    rows[-1]["due"] = max(end, today).isoformat() if end >= today else end.isoformat()
-    return rows
-
-
-# ---------- scheduling ----------
-
-def build_schedule(tasks: list[dict], settings: dict) -> dict[str, Any]:
-    """Greedy earliest-deadline-first scheduler that respects dependencies and daily capacity."""
-    today = get_today(settings)
-    by_id = {t["id"]: t for t in tasks}
-    kids = children_map(tasks)
-    order = {t["id"]: i for i, t in enumerate(tasks)}
-    appt: dict[str, float] = defaultdict(float)
-    for t in tasks:
-        if is_appointment(t):
-            appt[t["due"]] += appointment_hours(t)
-
-    work = [t for t in tasks if is_work(t, kids)]
-    remaining = {t["id"]: to_units(t["hours"]) for t in work}
-    pre = {t["id"]: {p for p in prerequisites(t, by_id, kids) if p in remaining} for t in work}
-    far = date.max.isoformat()
-    latest = {t["id"]: effective_due(t, by_id) or far for t in work}
-    for _ in range(len(work)):  # a prerequisite inherits the tightest deadline of its dependents
-        changed = False
-        for tid, ps in pre.items():
-            for p in ps:
-                if latest[tid] < latest[p]:
-                    latest[p], changed = latest[tid], True
-        if not changed:
-            break
-
-    per_task_cap = max(1, to_units(settings.get("max_task_hours_per_day", 3)))
-    finish: dict[str, str] = {}
-    allocations: list[dict] = []
-    for offset in range(HORIZON_DAYS):
-        if all(r == 0 for r in remaining.values()):
-            break
-        day = today + timedelta(days=offset)
-        iso = day.isoformat()
-        cap = to_units(capacity_hours(day, settings, appt))
-        used: dict[str, int] = defaultdict(int)
-        while cap > 0:
-            ready = [tid for tid, r in remaining.items()
-                     if r > 0 and used[tid] < per_task_cap and all(p in finish for p in pre[tid])]
-            if not ready:
-                break
-            pick = min(ready, key=lambda tid: (latest[tid], order[tid]))
-            amount = min(cap, remaining[pick], per_task_cap - used[pick])
-            remaining[pick] -= amount
-            cap -= amount
-            used[pick] += amount
-            if remaining[pick] == 0:
-                finish[pick] = iso
-        allocations += [{"date": iso, "task_id": tid, "hours": u / 2} for tid, u in used.items() if u]
-
-    for t in tasks:  # a parent finishes when its last leaf finishes
-        leaves = [leaf for leaf in leaf_ids(t["id"], kids) if leaf in remaining]
-        if kids.get(t["id"]) and leaves and all(leaf in finish for leaf in leaves):
-            finish[t["id"]] = max(finish[leaf] for leaf in leaves)
-
-    marks = [today] + [parse_date(a["date"]) for a in allocations] + \
-        [parse_date(t["due"]) for t in tasks if t.get("due")]
-    start = today - timedelta(days=today.weekday() + 28)
-    end = max(marks) + timedelta(days=42)
-    days = {}
-    d = start
-    while d <= end:
-        days[d.isoformat()] = {"capacity": capacity_hours(d, settings, {}),
-                               "free": capacity_hours(d, settings, appt),
-                               "blocked": d.isoformat() in settings.get("blocked_dates", [])}
-        d += timedelta(days=1)
-    return {"today": today.isoformat(), "allocations": allocations, "finish": finish,
-            "unscheduled": [tid for tid, r in remaining.items() if r > 0],
-            "remaining_hours": {tid: r / 2 for tid, r in remaining.items() if r > 0},
-            "latest": {k: v for k, v in latest.items() if v != far}, "days": days}
-
-
-def weekly_plan(tasks: list[dict], schedule: dict, week_start: date) -> list[dict]:
-    by_id = {t["id"]: t for t in tasks}
-    out = []
-    for i in range(7):
-        iso = (week_start + timedelta(days=i)).isoformat()
-        if iso < schedule["today"]:
+    due_d = parse_date(due)
+    if due_d <= today:
+        raise ValueError("截止日要在今天之後。")
+    first, last = today + timedelta(days=1), due_d - timedelta(days=1)
+    if last < first:
+        first = last = today
+    items: list[tuple[str, float]] = []
+    for s in steps or []:
+        if isinstance(s, str):
+            name, weight = s, 1.0
+        elif isinstance(s, dict):
+            name = s.get("title")
+            weight = s.get("hours") or s.get("weight") or 1.0
+        else:
             continue
-        out.append({
-            "date": iso,
-            "free_hours": schedule["days"].get(iso, {}).get("free"),
-            "work": [{"task": by_id[a["task_id"]]["title"], "hours": a["hours"]}
-                     for a in schedule["allocations"] if a["date"] == iso],
-            "appointments": [f'{t["start_time"]}-{t["end_time"]} {t["title"]}'
-                             for t in tasks if is_appointment(t) and t["due"] == iso],
-            "deadlines": [t["title"] for t in tasks if t.get("due") == iso and not t.get("done")],
-        })
+        name = re.sub(r"\s+", " ", str(name or "")).strip()[:30]
+        try:
+            weight = max(0.1, float(weight))
+        except (TypeError, ValueError):
+            weight = 1.0
+        if name:
+            items.append((name, weight))
+    if not items:
+        items = list(STAGE_TEMPLATES[goal_flavor(title, kind)])
+    items = items[:5]
+    total = float(total_hours or DEFAULT_TOTAL[goal_flavor(title, kind)])
+    weights = sum(w for _, w in items)
+    hours = [max(0.5, round_half(total * w / weights)) for _, w in items]
+    hours[-1] = max(0.5, round(total - sum(hours[:-1]), 1))
+    span = (last - first).days + 1
+    stages, done_h, prev_end = [], 0.0, first - timedelta(days=1)
+    for (name, _), h in zip(items, hours):
+        start = max(first + timedelta(days=int(span * done_h / total)), prev_end + timedelta(days=1))
+        done_h += h
+        end = first + timedelta(days=max(0, int(span * done_h / total) - 1))
+        start, end = min(start, last), min(max(end, start), last)
+        stages.append({"title": name, "hours": h, "start": start.isoformat(), "end": end.isoformat()})
+        prev_end = end
+    stages[-1]["end"] = last.isoformat()
+    return stages
+
+
+def stage_for(goal: dict, iso: str) -> str | None:
+    stages = goal.get("stages") or []
+    if not stages:
+        return None
+    for s in stages:
+        if s["start"] <= iso <= s["end"]:
+            return s["title"]
+    return stages[0]["title"] if iso < stages[0]["start"] else stages[-1]["title"]
+
+
+# ---------- 排程：把目標放進空檔 ----------
+
+def plan_sessions(data: dict) -> dict:
+    """重新排未來的讀書時段（今天以前的、已完成的、使用者手動補排的都保留），回傳排程摘要。
+
+    規則：只排在可讀書的時間範圍內、避開所有行程與不可用日、每天總時數與單一目標每日時數有上限；
+    有截止日的目標依截止日先後（EDF）分配，時數平均分散在到期前的每一週；每週目標每週補足設定的時數。
+    """
+    st = data["settings"]
+    today = get_today(st)
+    t_iso = today.isoformat()
+    goals = {g["id"]: g for g in data["goals"]}
+    kept = []
+    for s in data["sessions"]:
+        g = goals.get(s["goal_id"])
+        if not g:
+            continue
+        future_plan = s["status"] == "planned" and s["date"] >= t_iso
+        if future_plan and (g.get("done") or (s["date"] > t_iso and not s.get("pinned"))):
+            continue
+        if future_plan and any(lo < minutes(s["end"]) and minutes(s["start"]) < hi
+                               for lo, hi in day_busy(data, date.fromisoformat(s["date"]))):
+            continue  # 行程後來加在這段時間（或改期移過來）：讀書時段讓開，重新排
+        kept.append(s)
+
+    active = [g for g in data["goals"] if not g.get("done")]
+    end = today + timedelta(days=WEEKLY_HORIZON_DAYS)
+    for g in active:
+        if g["type"] == "deadline" and g.get("due"):
+            end = max(end, parse_date(g["due"]) - timedelta(days=1))
+    end = min(end, today + timedelta(days=HORIZON_DAYS))
+
+    occ: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    used: dict[str, int] = defaultdict(int)
+    goal_day: dict[tuple[str, str], int] = defaultdict(int)
+    busy_cache: dict[str, bool] = {}
+
+    def ensure_day(d: date) -> str:
+        iso = d.isoformat()
+        if iso not in busy_cache:
+            occ[iso].extend(day_busy(data, d))
+            busy_cache[iso] = True
+        return iso
+
+    for s in kept:
+        if s["status"] in ("planned", "done"):
+            iso = ensure_day(date.fromisoformat(s["date"]))
+            length = minutes(s["end"]) - minutes(s["start"])
+            occ[iso].append((minutes(s["start"]), minutes(s["end"])))
+            used[iso] += length
+            goal_day[(s["goal_id"], iso)] += length
+
+    new: list[dict] = []
+    next_n = int(data.get("next_session", 1))
+    cap_goal = int(float(st["max_goal_hours_per_day"]) * 60)
+    pref = max(STEP, int(st.get("session_minutes", 90)) // STEP * STEP)
+    now = now_minute(st)
+
+    def place(g: dict, need_h: float, days: list[date]) -> float:
+        nonlocal next_n
+        need = int(round(need_h * 2)) * STEP
+        placed = 0
+        exhausted: set[str] = set()
+        while need - placed >= STEP:
+            cands = []
+            for d in days:
+                iso = ensure_day(d)
+                if iso in exhausted:
+                    continue
+                room = min(capacity_minutes(st, d) - used[iso], cap_goal - goal_day[(g["id"], iso)])
+                if room < STEP:
+                    exhausted.add(iso)
+                    continue
+                # 優先：這個目標當天還沒排、當天排得最少的日子、越早越好 → 每天都有一點，不會全擠在週末
+                cands.append((goal_day[(g["id"], iso)] > 0, used[iso] // 60, iso, d, room))
+            if not cands:
+                break
+            cands.sort()
+            _, _, iso, d, room = cands[0]
+            left = need - placed
+            length = min(pref, left, room)
+            if 0 < left - length < STEP * 2:  # 不要留下太零碎的尾巴
+                length = min(left, room, pref + STEP * 2)
+            length = length // STEP * STEP
+            lo, hi = window(st, d)
+            if d == today and now is not None:
+                lo = max(lo, now)  # 今天只排還沒過去的時間
+            start = None
+            while length >= STEP:
+                start = first_fit(lo, hi, occ[iso], length)
+                if start is not None:
+                    break
+                length -= STEP
+            if start is None:
+                exhausted.add(iso)
+                continue
+            s = {"id": f"s{next_n}", "goal_id": g["id"], "date": iso, "start": hhmm(start), "end": hhmm(start + length),
+                 "stage": stage_for(g, iso), "status": "planned", "pinned": False}
+            next_n += 1
+            new.append(s)
+            occ[iso].append((start, start + length))
+            used[iso] += length
+            goal_day[(g["id"], iso)] += length
+            placed += length
+        return placed / 60
+
+    def hours_where(gid: str, cond) -> float:
+        return sum(session_hours(s) for s in kept + new if s["goal_id"] == gid and cond(s))
+
+    shortfall: dict[str, float] = {}
+    deadline_goals = sorted((g for g in active if g["type"] == "deadline"),
+                            key=lambda g: (g["due"], PRIORITY_RANK.get(g.get("priority", "normal"), 1)))
+    weekly_goals = sorted((g for g in active if g["type"] == "weekly"),
+                          key=lambda g: PRIORITY_RANK.get(g.get("priority", "normal"), 1))
+    for g in deadline_goals:
+        last = min(parse_date(g["due"]) - timedelta(days=1), end)
+        done_h = hours_where(g["id"], lambda s: s["status"] == "done")
+        kept_h = hours_where(g["id"], lambda s: s["status"] == "planned" and s["date"] >= t_iso)
+        remaining = float(g["total_hours"]) - done_h - kept_h
+        if remaining < 0.5:
+            continue
+        days = [today + timedelta(days=i) for i in range(0, (last - today).days + 1)]
+        left = remaining
+        for i in range(0, len(days), 7):
+            block = days[i:i + 7]
+            share = round_half(left * len(block) / (len(days) - i))
+            left -= place(g, min(share, left), block)
+        if left >= 0.5:
+            left -= place(g, left, days)
+        if left >= 0.5:
+            shortfall[g["id"]] = round(left, 1)
+
+    week0 = today - timedelta(days=today.weekday())
+    for g in weekly_goals:
+        for w in range(0, WEEKLY_HORIZON_DAYS // 7 + 1):
+            ws = week0 + timedelta(days=7 * w)
+            we = ws + timedelta(days=6)
+            days = [ws + timedelta(days=i) for i in range(7) if today <= ws + timedelta(days=i) <= end]
+            if not days:
+                continue
+            already = hours_where(g["id"], lambda s: ws.isoformat() <= s["date"] <= we.isoformat() and (
+                s["status"] == "done" or (s["status"] == "planned" and s["date"] >= t_iso)))
+            need = float(g["weekly_hours"]) - already
+            if need >= 0.5:
+                short = need - place(g, need, days)
+                if short >= 0.5 and w == 0:
+                    shortfall[g["id"]] = round(short, 1)
+
+    data["sessions"] = sorted(kept + new, key=lambda s: (s["date"], s["start"]))
+    data["next_session"] = next_n
+    data["plan"] = {"planned_on": t_iso, "horizon_end": end.isoformat(), "shortfall": shortfall}
+    return data["plan"]
+
+
+def earliest_slot(data: dict, length: int, d_from: date, d_to: date, after_minute: int | None = None) -> dict | None:
+    """補排用：在 d_from～d_to 之間找最早、放得下 length 分鐘的空檔（遵守可讀書範圍與每日上限）。"""
+    st = data["settings"]
+    d = d_from
+    while d <= d_to:
+        iso = d.isoformat()
+        occupied = day_busy(data, d)
+        used = 0
+        for s in data["sessions"]:
+            if s["date"] == iso and s["status"] in ("planned", "done"):
+                occupied.append((minutes(s["start"]), minutes(s["end"])))
+                used += minutes(s["end"]) - minutes(s["start"])
+        lo, hi = window(st, d)
+        if d == d_from and after_minute is not None:
+            lo = max(lo, after_minute)
+        if capacity_minutes(st, d) - used >= length or used == 0:
+            start = first_fit(lo, hi, occupied, length)
+            if start is not None:
+                return {"date": iso, "start": hhmm(start), "end": hhmm(start + length)}
+        d += timedelta(days=1)
+    return None
+
+
+# ---------- 進度、今天、每週回顧 ----------
+
+def week_range(d: date) -> tuple[str, str]:
+    ws = d - timedelta(days=d.weekday())
+    return ws.isoformat(), (ws + timedelta(days=6)).isoformat()
+
+
+def missed_sessions(data: dict, today: date) -> list[dict]:
+    lo = (today - timedelta(days=MISSED_LOOKBACK)).isoformat()
+    goals = {g["id"]: g for g in data["goals"] if not g.get("done")}
+    return [s for s in data["sessions"]
+            if s["status"] == "planned" and lo <= s["date"] < today.isoformat() and s["goal_id"] in goals]
+
+
+def goal_progress(data: dict, g: dict, today: date) -> dict:
+    t_iso = today.isoformat()
+    ss = [s for s in data["sessions"] if s["goal_id"] == g["id"] and s["status"] in ("planned", "done")]
+    done_h = sum(session_hours(s) for s in ss if s["status"] == "done")
+    planned_h = sum(session_hours(s) for s in ss if s["status"] == "planned" and s["date"] >= t_iso)
+    missed = [s for s in missed_sessions(data, today) if s["goal_id"] == g["id"]]
+    missed_h = sum(session_hours(s) for s in missed)
+    ws, we = week_range(today)
+    in_week = [s for s in ss if ws <= s["date"] <= we]
+    week_done = sum(session_hours(s) for s in in_week if s["status"] == "done")
+    week_target = float(g["weekly_hours"]) if g["type"] == "weekly" else sum(session_hours(s) for s in in_week)
+    week_missed = sum(session_hours(s) for s in in_week if s["status"] == "planned" and s["date"] < t_iso)
+    shortfall = (data.get("plan") or {}).get("shortfall", {}).get(g["id"], 0)
+    future = [s["date"] for s in ss if s["status"] == "planned" and s["date"] >= t_iso]
+    out = {"done_hours": round(done_h, 1), "planned_hours": round(planned_h, 1), "missed_hours": round(missed_h, 1),
+           "missed_ids": [s["id"] for s in missed], "shortfall": shortfall,
+           "week": {"start": ws, "target": round(week_target, 1), "done": round(week_done, 1),
+                    "missed": round(week_missed, 1)},
+           "current_stage": stage_for(g, t_iso), "finish": max(future) if future else None}
+    if g["type"] == "deadline":
+        total = float(g["total_hours"])
+        out["total_hours"] = total
+        out["percent"] = min(100, round(done_h / total * 100)) if total else 0
+        days_left = (parse_date(g["due"]) - today).days
+        out["days_left"] = days_left
+        if g.get("done"):
+            out["forecast"] = "已完成 🌸"
+        elif days_left < 0:
+            out["forecast"] = f"已經過了截止日（{md(g['due'])}）"
+        elif shortfall:
+            out["forecast"] = f"照現在的空檔，截止前還差 {shortfall:g} 小時"
+        elif out["finish"]:
+            early = (parse_date(g["due"]) - date.fromisoformat(out["finish"])).days
+            out["forecast"] = f"照計畫 {md(out['finish'])} 做完，比截止早 {early} 天"
+        else:
+            out["forecast"] = "時數都排好了"
+        out["status"] = "risk" if shortfall or days_left < 0 else "behind" if missed_h else "ok"
+    else:
+        out["percent"] = min(100, round(week_done / week_target * 100)) if week_target else 0
+        out["forecast"] = f"這週 {week_done:g} / {week_target:g} 小時"
+        out["status"] = "risk" if shortfall else "behind" if week_missed else "ok"
     return out
 
 
-# ---------- checks ----------
+def today_view(data: dict, today: date) -> dict:
+    t_iso = today.isoformat()
+    goals = {g["id"]: g for g in data["goals"]}
 
-def _issue(level: str, category: str, task_id: str | None, message: str) -> dict:
-    return {"level": level, "category": category, "task_id": task_id, "message": message}
+    def with_goal(s: dict) -> dict:
+        return {**s, "goal_title": goals[s["goal_id"]]["title"], "hours": session_hours(s)}
+
+    return {"date": t_iso, "weekday": WEEKDAYS[today.weekday()],
+            "events": events_on(data["events"], today),
+            "sessions": [with_goal(s) for s in data["sessions"] if s["date"] == t_iso and s["status"] in ("planned", "done")],
+            "missed": [with_goal(s) for s in missed_sessions(data, today)]}
 
 
-def check_deadlines(tasks: list[dict], settings: dict, schedule: dict) -> list[dict]:
-    today = get_today(settings)
-    by_id = {t["id"]: t for t in tasks}
-    issues = []
-    for t in tasks:
-        if t.get("done"):
+def weekly_review(data: dict, today: date, week_start: date | None = None) -> dict:
+    """每週回顧：每個目標這週做了多少、沒做到多少，落後時提供可以一鍵執行的選項。"""
+    ws = week_start or (today - timedelta(days=today.weekday()))
+    we = ws + timedelta(days=6)
+    rows = []
+    for g in data["goals"]:
+        if g.get("done"):
             continue
-        name, due = f"「{t['title']}」", effective_due(t, by_id)
-        if not due:
-            issues.append(_issue("info", "deadline", t["id"], f"{name}尚未設定截止日，排程會放在最後。"))
+        ss = [s for s in data["sessions"] if s["goal_id"] == g["id"] and ws.isoformat() <= s["date"] <= we.isoformat()
+              and s["status"] in ("planned", "done")]
+        done_h = sum(session_hours(s) for s in ss if s["status"] == "done")
+        missed = [s for s in ss if s["status"] == "planned" and s["date"] < today.isoformat()]
+        missed_h = sum(session_hours(s) for s in missed)
+        target = float(g["weekly_hours"]) if g["type"] == "weekly" else sum(session_hours(s) for s in ss)
+        status = "done" if target and done_h >= target else "behind" if missed_h else "on_track"
+        options = []
+        if missed_h:
+            options.append({"kind": "makeup", "label": f"把沒做的 {missed_h:g} 小時補到最近的空檔",
+                            "tool": "reschedule_missed", "args": {"goal_id": g["id"]}})
+            if g["type"] == "weekly" and float(g["weekly_hours"]) > 0.5:
+                lower = max(0.5, round_half(float(g["weekly_hours"]) - missed_h))
+                options.append({"kind": "lower", "label": f"每週目標改成 {lower:g} 小時",
+                                "tool": "update_goal", "args": {"goal_id": g["id"], "weekly_hours": lower}})
+            if g["type"] == "deadline" and not g.get("fixed_due"):
+                new_due = (parse_date(g["due"]) + timedelta(days=7)).isoformat()
+                options.append({"kind": "extend", "label": f"截止日延後一週到 {md(new_due)}",
+                                "tool": "update_goal", "args": {"goal_id": g["id"], "due": new_due}})
+        rows.append({"goal_id": g["id"], "title": g["title"], "type": g["type"], "target": round(target, 1),
+                     "done": round(done_h, 1), "missed": round(missed_h, 1), "status": status, "options": options})
+    return {"week_start": ws.isoformat(), "week_end": we.isoformat(), "goals": rows}
+
+
+# ---------- 檢查 ----------
+
+def _issue(level: str, category: str, ref: str | None, message: str, **extra: Any) -> dict:
+    return {"level": level, "category": category, "ref": ref, "message": message, **extra}
+
+
+def overlapping_events(data: dict, d: date) -> list[tuple[dict, dict]]:
+    evs = events_on(data["events"], d)
+    pairs = []
+    for i, a in enumerate(evs):
+        for b in evs[i + 1:]:
+            kinds = {a["kind"], b["kind"]}
+            if kinds == {"class"} or kinds == {"class", "exam"}:
+                continue  # 課表本身的重疊不算；考試排在上課時間通常就是取代那堂課
+            if minutes(a["start"]) < minutes(b["end"]) and minutes(b["start"]) < minutes(a["end"]):
+                pairs.append((a, b))
+    return pairs
+
+
+def run_checks(data: dict, days: int = 30) -> list[dict]:
+    today = get_today(data["settings"])
+    issues: list[dict] = []
+    seen: set[tuple[str, str]] = set()
+    for i in range(days + 1):
+        d = today + timedelta(days=i)
+        for a, b in overlapping_events(data, d):
+            key = tuple(sorted((a["id"], b["id"])))
+            if key in seen:
+                continue
+            seen.add(key)
+            decision = conflict_decision(a, b)
+            msg = (f"{md(d.isoformat())}「{a['title']}」{a['start']}–{a['end']} 和「{b['title']}」"
+                   f"{b['start']}–{b['end']} 時間重疊。{decision['advice']}")
+            issues.append(_issue("error", "conflict", decision["move"] or b["id"], msg, date=d.isoformat(),
+                                 policy=decision))
+        if d.isoformat() in data["settings"].get("blocked_dates", []):
+            for e in events_on(data["events"], d):
+                if e["kind"] != "class":
+                    issues.append(_issue("warn", "conflict", e["id"],
+                                         f"「{e['title']}」在你設為不可用的 {md(d.isoformat())}。"))
+    shortfall = (data.get("plan") or {}).get("shortfall", {})
+    for g in data["goals"]:
+        if g.get("done"):
             continue
-        left = (parse_date(due) - today).days
-        if left < 0:
-            issues.append(_issue("error", "deadline", t["id"], f"{name}已逾期 {-left} 天（{due}）。"))
-        elif left <= 3 and not t.get("parent"):
-            issues.append(_issue("warn", "deadline", t["id"],
-                                 f"{name}{'今天' if left == 0 else f'剩 {left} 天'}就截止（{due}）。"))
-        fin = schedule["finish"].get(t["id"])
-        is_sub = bool(t.get("parent"))
-        if t["id"] in schedule["unscheduled"]:
-            issues.append(_issue("error", "deadline", t["id"],
-                                 f"{name}還有 {schedule['remaining_hours'][t['id']]} 小時在 {HORIZON_DAYS} 天內排不進去，"
-                                 "請增加每日時數或檢查依賴。"))
-        elif fin and fin > due and left >= 0:
-            issues.append(_issue("warn" if is_sub else "error", "deadline", t["id"],
-                                 f"{name}預計 {fin} 才完成，晚於截止日 {due}。"))
-        elif fin and fin == due and not is_sub and t.get("kind") != "event":
-            issues.append(_issue("warn", "deadline", t["id"], f"{name}要到截止當天才完成，幾乎沒有緩衝。"))
-        parent = by_id.get(t.get("parent") or "")
-        if parent and t.get("due") and parent.get("due") and t["due"] > parent["due"]:
-            issues.append(_issue("warn", "deadline", t["id"],
-                                 f"{name}的截止日 {t['due']} 晚於上層任務「{parent['title']}」({parent['due']})。"))
-    return issues
+        if g["type"] == "deadline" and g["due"] < today.isoformat():
+            issues.append(_issue("warn", "goal", g["id"], f"「{g['title']}」已經過了截止日 {md(g['due'])}，做完了嗎？"))
+        elif g["id"] in shortfall:
+            if g["type"] == "deadline":
+                fix = "可以增加每天可讀書的時數、" + ("降低總時數" if g.get("fixed_due") else "延後截止日或降低總時數")
+                issues.append(_issue("error", "goal", g["id"],
+                                     f"「{g['title']}」照現在的空檔，截止前還差 {shortfall[g['id']]:g} 小時。{fix}。"))
+            else:
+                issues.append(_issue("warn", "goal", g["id"],
+                                     f"「{g['title']}」這週的空檔不夠，還差 {shortfall[g['id']]:g} 小時。"))
+        missed = [s for s in missed_sessions(data, today) if s["goal_id"] == g["id"]]
+        if missed:
+            hours = sum(session_hours(s) for s in missed)
+            issues.append(_issue("warn", "missed", g["id"],
+                                 f"「{g['title']}」最近有 {len(missed)} 段沒做（共 {hours:g} 小時），可以一鍵補排。",
+                                 session_ids=[s["id"] for s in missed]))
+    order = {"error": 0, "warn": 1, "info": 2}
+    return sorted(issues, key=lambda x: order[x["level"]])
 
 
-def find_cycles(tasks: list[dict]) -> list[list[str]]:
-    graph = {t["id"]: [d for d in t.get("depends_on", []) if d != t["id"]] for t in tasks}
-    color, stack, cycles = {}, [], []
+# ---------- 撞期優先政策 ----------
+# 規則寫成程式而不是交給 LLM 判斷，同樣的輸入永遠得到同樣的結論，也能寫測試驗證。
 
-    def visit(node: str) -> None:
-        color[node] = 1
-        stack.append(node)
-        for nxt in graph.get(node, []):
-            if nxt not in graph:
-                continue
-            if color.get(nxt) == 1:
-                cycles.append(stack[stack.index(nxt):] + [nxt])
-            elif not color.get(nxt):
-                visit(nxt)
-        stack.pop()
-        color[node] = 2
+TIER_LABEL = {1: "學校排定的課或考試", 2: "和別人約好的行程", 3: "個人行程"}
+POLICY_TEXT = """# 撞期與重複預約的優先政策 v2
 
-    for tid in graph:
-        if not color.get(tid):
-            visit(tid)
-    return cycles
+兩個行事曆上的行程時間重疊時，依序比較下列條件，決定「保留」哪一個、建議「移動」哪一個：
 
+1. **層級**：學校排定的課或考試（不能改） > 和別人約好的行程（有參與者） > 個人行程。
+2. **優先度**：使用者設定的 重要 > 一般 > 可延後。
+3. **影響人數**：參與者較多的保留，因為改它要聯絡更多人。
 
-def check_dependencies(tasks: list[dict], settings: dict, schedule: dict) -> list[dict]:
-    by_id = {t["id"]: t for t in tasks}
-    issues = []
-    for t in tasks:
-        name = f"「{t['title']}」"
-        for dep in t.get("depends_on", []):
-            if dep == t["id"]:
-                issues.append(_issue("error", "dependency", t["id"], f"{name}不能依賴自己。"))
-                continue
-            other = by_id.get(dep)
-            if not other:
-                issues.append(_issue("error", "dependency", t["id"], f"{name}依賴的任務 {dep} 不存在。"))
-                continue
-            own_due, dep_due = effective_due(t, by_id), effective_due(other, by_id)
-            if own_due and dep_due and dep_due > own_due and not other.get("done"):
-                issues.append(_issue("warn", "dependency", t["id"],
-                                     f"前置任務「{other['title']}」截止 {dep_due}，比{name}({own_due}) 還晚，順序可能顛倒。"))
-            if t.get("done") and not other.get("done"):
-                issues.append(_issue("warn", "dependency", t["id"],
-                                     f"{name}已完成，但前置任務「{other['title']}」還沒完成。"))
-            dep_fin, own_due = schedule["finish"].get(dep), effective_due(t, by_id)
-            if dep_fin and own_due and dep_fin >= own_due and not t.get("done") and not t.get("parent"):
-                issues.append(_issue("error", "dependency", t["id"],
-                                     f"前置任務「{other['title']}」預計 {dep_fin} 才完成，會卡住{name}({own_due})。"))
-    for cyc in find_cycles(tasks):
-        path = " → ".join(by_id[c]["title"] for c in cyc)
-        issues.append(_issue("error", "dependency", cyc[0], f"循環依賴：{path}，這些任務都無法開始。"))
-    return issues
+例外（系統不自動決定，交給使用者）：
+- 兩個都是學校排定的：請向學校或老師確認。
+- 三個條件全部相同：請使用者決定。
+
+其他規則：
+- AI 排的讀書時段是彈性的，行事曆上的行程一定優先，排程器會自動把讀書時段挪到其他空檔。
+- 要移動的行程如果有參與者，系統只會提出候選時段並產生訊息草稿，由使用者自己傳給組員；AI 不會代發訊息。
+- 任何修改都要經過使用者確認才寫入。
+"""
 
 
-def check_conflicts(tasks: list[dict], settings: dict, schedule: dict) -> list[dict]:
-    today = get_today(settings)
-    by_id = {t["id"]: t for t in tasks}
-    blocked = set(settings.get("blocked_dates", []))
-    issues = []
-
-    appts = sorted((t for t in tasks if is_appointment(t)), key=lambda t: (t["due"], t["start_time"]))
-    for i, a in enumerate(appts):
-        for b in appts[i + 1:]:
-            if b["due"] != a["due"]:
-                break
-            if minutes(b["start_time"]) < minutes(a["end_time"]):
-                issues.append(_issue("error", "conflict", b["id"],
-                                     f"{a['due']} 「{a['title']}」({a['start_time']}-{a['end_time']}) 與"
-                                     f"「{b['title']}」({b['start_time']}-{b['end_time']}) 時間重疊。"))
-        if a["due"] in blocked:
-            issues.append(_issue("warn", "conflict", a["id"], f"「{a['title']}」排在你標記不可用的 {a['due']}。"))
-
-    dues: dict[str, list[dict]] = defaultdict(list)
-    for t in tasks:
-        if (t.get("due") and not t.get("done") and not t.get("parent") and t.get("kind") != "event"
-                and t["due"] >= today.isoformat()):
-            dues[t["due"]].append(t)
-    for day, items in sorted(dues.items()):
-        if len(items) >= 2:
-            names = "、".join(f"「{t['title']}」" for t in items)
-            issues.append(_issue("warn", "conflict", items[-1]["id"], f"{day} 同時有 {len(items)} 個截止：{names}。"))
-
-    kids = children_map(tasks)
-    work = [t for t in tasks if is_work(t, kids)]
-    for day in sorted(dues):  # cumulative workload vs. capacity up to each deadline
-        need = sum(float(t["hours"]) for t in work if (effective_due(t, by_id) or "9999") <= day)
-        have = sum(v["free"] for k, v in schedule["days"].items() if today.isoformat() <= k <= day)
-        if need > have + 1e-9:
-            issues.append(_issue("error", "conflict", dues[day][0]["id"],
-                                 f"到 {day} 前要完成 {need:g} 小時工作，但只有 {have:g} 小時可用（不足 {need - have:g} 小時）。"))
-    return issues
+def policy_tier(e: dict) -> int:
+    if e.get("kind") in ("exam", "class"):
+        return 1
+    return 2 if e.get("participants") else 3
 
 
-def run_checks(tasks: list[dict], settings: dict, schedule: dict) -> list[dict]:
-    return (check_deadlines(tasks, settings, schedule) + check_dependencies(tasks, settings, schedule)
-            + check_conflicts(tasks, settings, schedule))
+def policy_key(e: dict) -> tuple[int, int, int]:
+    return (policy_tier(e), PRIORITY_RANK.get(e.get("priority") or "normal", 1), -len(e.get("participants") or []))
+
+
+def conflict_decision(a: dict, b: dict) -> dict[str, Any]:
+    """依優先政策決定兩個重疊行程誰保留、誰移動；無法自動判斷時 needs_user=True。"""
+    ka, kb = policy_key(a), policy_key(b)
+    base = {"keep": None, "move": None, "needs_user": True, "contact_others": False}
+    if ka[0] == 1 and kb[0] == 1:
+        reason = "兩個都是學校排定的課或考試，系統不能替你改，請向學校或老師確認。"
+        return {**base, "reason": reason, "advice": f"依優先政策：{reason}"}
+    if ka == kb:
+        reason = f"兩者都是{TIER_LABEL[ka[0]]}、優先度與人數都相同，請你決定要改哪一個。"
+        return {**base, "reason": reason, "advice": f"依優先政策：{reason}"}
+    keep, move = (a, b) if ka < kb else (b, a)
+    kk, km = policy_key(keep), policy_key(move)
+    if kk[0] != km[0]:
+        reason = f"「{keep['title']}」是{TIER_LABEL[kk[0]]}，優先於{TIER_LABEL[km[0]]}「{move['title']}」"
+    elif kk[1] != km[1]:
+        reason = (f"「{keep['title']}」優先度為「{PRIORITIES[keep.get('priority') or 'normal']}」，"
+                  f"高於「{move['title']}」的「{PRIORITIES[move.get('priority') or 'normal']}」")
+    else:
+        reason = f"「{keep['title']}」有 {-kk[2]} 位參與者，改它會影響比較多人"
+    contact = bool(move.get("participants"))
+    advice = f"建議保留「{keep['title']}」，改「{move['title']}」的時間（{reason}）。"
+    if contact:
+        advice += "這個行程有其他人，按「幫我找新時間」會從你的空檔挑幾個時段，寫好訊息讓他們選。"
+    return {"keep": keep["id"], "move": move["id"], "needs_user": False, "contact_others": contact,
+            "reason": reason, "advice": advice}
+
+
+# ---------- 忙碌時段與空檔（改期協調用） ----------
+
+def busy_intervals(data: dict, date_from: date, date_to: date, exclude_event: str | None = None) -> list[dict]:
+    """使用者自己在期間內的忙碌時段（行程＋不可用日整天）。只回傳時間，不含內容。讀書時段是彈性的，不算忙碌。"""
+    out = []
+    d = date_from
+    while d <= date_to:
+        for s, e in day_busy(data, d, exclude_event):
+            out.append({"date": d.isoformat(), "start": hhmm(s), "end": hhmm(min(e, 23 * 60 + 59))})
+        d += timedelta(days=1)
+    return out
+
+
+def find_free_slots(busy: list[dict], duration_min: int, date_from: date, date_to: date,
+                    earliest: str = "09:00", latest: str = "22:00", step: int = 30,
+                    per_day: int = 2, limit: int = 8, weekday_earliest: str | None = None) -> list[dict]:
+    """在所有人都沒有忙碌的時間裡找出長度足夠的時段；每天最多 per_day 個，讓候選分散在不同天。
+    weekday_earliest：平日白天通常要上課，可以讓平日從較晚的時間開始找。"""
+    if duration_min <= 0:
+        raise ValueError("duration_min 需大於 0")
+    by_day: dict[str, list[tuple[int, int]]] = defaultdict(list)
+    for b in busy:
+        by_day[b["date"]].append((minutes(b["start"]), minutes(b["end"])))
+    lo, hi = minutes(earliest), minutes(latest)
+    slots = []
+    d = date_from
+    while d <= date_to and len(slots) < limit:
+        iso = d.isoformat()
+        taken = by_day.get(iso, [])
+        found = 0
+        t = minutes(weekday_earliest) if weekday_earliest and d.weekday() < 5 else lo
+        while t + duration_min <= hi and found < per_day and len(slots) < limit:
+            end = t + duration_min
+            if all(end <= s or t >= e for s, e in taken):
+                slots.append({"date": iso, "start_time": hhmm(t), "end_time": hhmm(end)})
+                found += 1
+                t = end
+            else:
+                t += step
+        d += timedelta(days=1)
+    return slots
+
+
+# ---------- 記憶筆記搜尋（雙字 Jaccard，對應 W12 的檢索方法） ----------
+
+STOP_GRAMS = {"什麼", "怎麼", "哪裡", "時候", "我是", "我的", "一下", "可以", "請問", "是不", "不是", "我們", "你們", "這個", "那個"}
+
+
+def text_grams(text: str) -> set[str]:
+    s = re.sub(r"\s+", "", str(text).lower())
+    words = set(re.findall(r"[a-z0-9]{2,}", s))
+    cjk = "".join(re.findall(r"[一-鿿]", s))
+    grams = {cjk[i:i + 2] for i in range(len(cjk) - 1)} - STOP_GRAMS
+    return grams | words
+
+
+def search_notes(notes: list[dict], query: str, limit: int = 3, threshold: float = 0.06) -> list[dict]:
+    q = text_grams(query)
+    hits = []
+    for n in notes:
+        g = text_grams(n["text"] + " " + " ".join(n.get("tags", [])))
+        union = q | g
+        score = len(q & g) / len(union) if union else 0.0
+        if score >= threshold:
+            hits.append({**n, "score": round(score, 3)})
+    return sorted(hits, key=lambda h: -h["score"])[:limit]
+
+
+def now_minute(settings: dict) -> int | None:
+    """真實今天時回傳現在幾點（分鐘），模擬今天時不限制。"""
+    if settings.get("today"):
+        return None
+    now = datetime.now()
+    return now.hour * 60 + now.minute

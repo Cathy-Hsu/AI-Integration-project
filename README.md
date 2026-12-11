@@ -1,22 +1,32 @@
-# 小日子任務簿：AI 任務規劃與截止日期檢查助理
+# Bloomly：AI 行事曆規劃助理
 
 AI Language Model System Integration（2026 秋）課程專案。領域：Business Agents。
 
-輸入報告、作業、考試準備等有截止日的任務，再放進課表、活動等固定行程，
-AI 會拆解步驟、在空檔排出每週／每月計畫，並檢查截止日、先後順序和撞期。
+**把你的目標放進行事曆的空檔，每天告訴你做什麼，沒做到就幫你補回來。**
+
+截圖匯入課表或 TimeTree 等行事曆，再告訴 Bloomly 你的目標（期末報告、多益 3/1、每週運動 3 小時），
+它會分成 3～5 個階段、排進空檔；每天列出要做的事，沒做到一鍵補排，每週回顧進度，新增行程時當場告訴你撞到什麼、誰該讓，需要改期就從你的空檔挑時段、寫好訊息讓對方選。
 
 專案裡有兩個版本，對應課程的 Dual-Process 流程：
 
 | 資料夾 | 版本 | 做法 | 網址 |
 |---|---|---|---|
 | [`task_planner_s1/`](task_planner_s1/) | **System 1**（期中） | 只用一個 LLM + prompt，沒有 MCP、沒有驗證，用來找出純 LLM 的缺陷 | http://127.0.0.1:8001 |
-| [`task_planner/`](task_planner/) | **System 2**（期末） | MCP Server 包住排程與檢查邏輯，LLM 只能透過工具讀寫資料 | http://127.0.0.1:8000 |
+| [`task_planner/`](task_planner/) | **System 2**（期末） | 2 個 MCP Server + 6 個 Agent（Planner、Guard、Auditor、Coordinator、Memory、Importer）；目標分階段排進空檔、每天監督、沒做到補排，寫入要使用者確認，存檔前就檢查撞期，依優先政策產生改期方案和請對方選時段的 LINE 訊息 | http://127.0.0.1:8000 |
 
-各自的細節請看資料夾裡的 README。目前課表、活動、圖片匯入課表和月檢視只在 System 1 有，System 2 之後會補上。
+各自的細節請看資料夾裡的 README。System 1 的缺陷和 System 2 修正前後的數據記在 [`VERIFICATION_LOG.md`](VERIFICATION_LOG.md)。
+
+## 團隊分工
+
+| 成員 | 負責模組 | 主要檔案 |
+|---|---|---|
+| （姓名） | MCP Planner Server、排程與監督邏輯、優先政策 | `task_planner/planner_server_mcp.py`、`planner_core.py`、`planner_ops.py` |
+| （姓名） | Multi-agent Host（Guard、Auditor、Coordinator、Memory、Importer）、截圖匯入、稽核紀錄 | `task_planner/planner_web.py`、`agents.py` |
+| （姓名） | 協調訊息 Server（訊息草稿、回覆統計）、LINE 分享、改期流程 | `task_planner/group_server_mcp.py` |
+| （姓名） | 介面、System 1 原型、驗證與測試 | `task_planner/static/`、`task_planner_s1/`、`docs/`、`task_planner/tests/` |
 
 ## 事前準備
 
-- 這個 repo 是 **Private**：請先請 repo 擁有者在 *Settings → Collaborators* 邀請你的 GitHub 帳號，接受邀請後才能下載。
 - **Python 3.10**：從 [python.org](https://www.python.org/downloads/) 安裝，安裝時勾選「Add Python to PATH」。
 - **Git**：從 [git-scm.com](https://git-scm.com/) 安裝。
 - VS Code（選用，有的話比較方便）。
@@ -81,8 +91,8 @@ python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
 
 | | System 1 | System 2 |
 |---|---|---|
-| 任務、課表、設定 | 瀏覽器的 localStorage（換瀏覽器就看不到） | `task_planner/planner_data.json` |
-| AI 呼叫紀錄 | `task_planner_s1/s1_log.jsonl` | 終端機輸出 |
+| 行事曆、目標、讀書時段、設定 | 瀏覽器的 localStorage（換瀏覽器就看不到） | `task_planner/planner_data.json` |
+| AI 呼叫紀錄 | `task_planner_s1/s1_log.jsonl` | `task_planner/audit_log.jsonl`（每個請求一個 request_id） |
 
 兩個資料檔都只存在你自己的電腦，已排除在 Git 之外。每個人用自己的金鑰，資料和 AI 費用都各自獨立，不會互相影響。
 
@@ -94,10 +104,16 @@ python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
 │   ├── s1_web.py             Starlette 伺服器 + prompt + Cloudflare 呼叫
 │   └── static/index.html     手機版介面（任務、行事曆、檢查、助理、設定）
 ├── task_planner/             System 2：MCP 架構
-│   ├── planner_web.py        Host：網頁 + MCP Client + LLM 工具呼叫迴圈
-│   ├── planner_server_mcp.py MCP Server：12 個工具
-│   ├── planner_core.py       排程與檢查的純邏輯
-│   └── static/index.html     介面
+│   ├── planner_web.py        Host：網頁 + 2 個 MCP Client + LLM 工具呼叫迴圈
+│   ├── agents.py             Guard、Auditor、Coordinator、工具範圍、稽核紀錄
+│   ├── planner_server_mcp.py MCP Server「Planner」：30 工具、6 資源、3 prompt
+│   ├── group_server_mcp.py   MCP Server「協調訊息」：2 工具、1 資源（不存資料）
+│   ├── planner_core.py       排程、監督（進度、沒做到、每週回顧）、檢查、優先政策、空檔、筆記搜尋
+│   ├── planner_ops.py        新增／修改／補排／試算／截圖驗證／改期方案
+│   ├── tests/                自動化測試（unittest）
+│   └── static/index.html     介面（今天、行事曆、目標、設定、花語助理）
+├── docs/                     System 1 驗證紀錄、測試腳本與原始結果
+├── VERIFICATION_LOG.md       System 1 缺陷與 System 2 修正前後比較
 ├── requirements.txt          課程提供的套件清單
 ├── requirements-app.txt      本專案要裝的（課程套件 + openai）
 └── .env.example              金鑰設定範本

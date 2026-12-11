@@ -24,15 +24,16 @@ from typing import Any
 
 import uvicorn
 from dotenv import load_dotenv
-from openai import AsyncOpenAI
+from openai import AsyncAzureOpenAI, AsyncOpenAI
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent
-load_dotenv(ROOT.parent / ".env")
-load_dotenv(ROOT / ".env")
+# override：自動重新載入時沿用的是舊環境變數，要蓋掉才看得到改過的 .env（例如切換 LLM_PROVIDER）
+load_dotenv(ROOT.parent / ".env", override=True)
+load_dotenv(ROOT / ".env", override=True)
 MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 VISION_MODEL = os.getenv("CLOUDFLARE_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct")
 SERVER_VERSION = "2026-11-02-slots"  # 前端會比對；改了 API 格式就換一個，提醒使用者重開伺服器
@@ -90,18 +91,24 @@ PLAN_PROMPT = (
     '"summary":"一句話總結這週的重點","warnings":[]}}'
 )
 CHECK_PROMPT = (
-    "{context}\n\n請回答「這個計畫還行得通嗎？」。檢查所有未完成任務、固定行程和 AI 排的時段，找出五類問題：\n"
-    "1. deadline（會來不及）：剩下的時數，塞不進截止前的可用時間；快到期但還有很多沒做；子任務日期晚於上層任務。\n"
-    "2. conflict（時間衝突）：AI 排的時段和課表、活動、考試重疊，或兩段排在同一時間；活動、考試、課表之間互相重疊；活動落在不可用日期。\n"
-    "3. dependency（順序錯誤）：要先完成的任務被排在後面；依賴的任務截止比較晚；循環依賴。\n"
-    "4. overload（單日超量）：某一天排的時數超過那天的可用時數，或同一任務一天超過上限。\n"
+    # 舊版只問結論，模型幾乎都秒回 {"issues":[]}；改成先逐日列出 scan 再下結論，才會真的去比對
+    "{context}\n\n請檢查這個計畫還行得通嗎。不要憑感覺，先逐日比對，再下結論。\n"
+    "第一步 scan：把【接下來 7 天 AI 排的時段】依日期分組，每一天寫出：那天所有排的時段（含任務 id）、加總時數、"
+    "那天的可用時數、那天星期幾的課表和那天的活動考試。\n"
+    "第二步 依照 scan 逐條檢查，找到就列進 issues：\n"
+    "1. deadline（會來不及）：某個時段的日期晚於該任務的截止日；剩下的時數塞不進截止前的可用時間；未完成的任務截止日已經過去。\n"
+    "2. conflict（時間衝突）：時段和那天的課、活動、考試有交集；同一天兩個時段重疊；活動或考試和那天的課有交集；活動落在不可用日期。\n"
+    "3. dependency（順序錯誤）：任務 A 需要先完成 B，但 A 的時段比 B 的最後一個時段還早或同時；依賴的任務截止比較晚。\n"
+    "4. overload（單日超量）：某天加總時數超過那天的可用時數；同一任務一天超過上限。\n"
     "5. postpone（一直延期）：延期 2 次以上的任務，建議拆小一點或重估時數。\n"
-    "請逐一比對：同一天的每兩個時段、每個時段和那天星期幾的課表，有交集就是衝突。\n"
-    "每一個發現的問題都要列出；真的完全沒有問題才給空陣列。\n"
+    "時間有交集的判斷：A 開始 < B 結束 而且 B 開始 < A 結束。\n"
+    "scan 裡看得到的問題都要列出，不要省略；全部檢查過、真的沒有才給空陣列。\n"
     "level 用 error（嚴重）、warn（提醒）或 info。task_id 填相關的任務或行程 id（t、e、c 開頭）。"
     "message 用一句白話直接對使用者說明問題（寫名稱和日期，不要寫 id）；suggestion 用一句話給具體可行的建議"
     "（例如「把讀書會改到 18:00 以後」「從這週開始每天先做 2 小時」）。\n"
-    '輸出格式：{{"issues":[{{"level":"error","category":"conflict","task_id":"e1","message":"...","suggestion":"..."}}]}}'
+    '輸出格式：{{"scan":[{{"date":"YYYY-MM-DD","slots":["15:30-16:30 t3"],"total_hours":1,"limit_hours":3,'
+    '"fixed":["15:40-18:30 財務管理（課）"]}}],'
+    '"issues":[{{"level":"error","category":"conflict","task_id":"e1","message":"...","suggestion":"..."}}]}}'
 )
 CHAT_PROMPT = (
     "{context}\n\n使用者說：{message}\n\n"
@@ -129,7 +136,18 @@ CHAT_PROMPT = (
 )
 
 llm = None
-if os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN"):
+LLM_KW: dict[str, Any] = {"temperature": TEMPERATURE, "max_tokens": MAX_TOKENS}
+PROVIDER = os.getenv("LLM_PROVIDER", "cloudflare").strip().lower()
+if PROVIDER == "azure" and os.getenv("AZURE_OPENAI_API_KEY") and os.getenv("AZURE_OPENAI_ENDPOINT"):
+    # Cloudflare 免費額度用完時改用 Azure OpenAI（.env 的 LLM_PROVIDER=azure）
+    # Foundry 給的是專案網址（…/api/projects/xxx），OpenAI 介面要用前面的資源網址
+    llm = AsyncAzureOpenAI(api_key=os.getenv("AZURE_OPENAI_API_KEY"),
+                           api_version=os.getenv("AZURE_OPENAI_API_VERSION", "2025-04-01-preview"),
+                           azure_endpoint=re.sub(r"/api/projects/.*$", "", os.getenv("AZURE_OPENAI_ENDPOINT", "")))
+    MODEL = VISION_MODEL = os.getenv("AZURE_OPENAI_DEPLOYMENT", "gpt-5-mini")
+    # gpt-5 系列不能調 temperature，輸出上限也包含推理 token，所以給大一點
+    LLM_KW = {"max_completion_tokens": 16000, "reasoning_effort": "low"}
+elif os.getenv("CLOUDFLARE_ACCOUNT_ID") and os.getenv("CLOUDFLARE_API_TOKEN"):
     llm = AsyncOpenAI(base_url=f"https://api.cloudflare.com/client/v4/accounts/{os.getenv('CLOUDFLARE_ACCOUNT_ID')}/ai/v1",
                       api_key=os.getenv("CLOUDFLARE_API_TOKEN"))
 chat_history: list[dict[str, str]] = []
@@ -447,8 +465,7 @@ async def ask_json(feature: str, prompt: str, history: list[dict[str, str]] | No
     raw, data, error, attempts = "", None, None, 0
     for attempts in (1, 2):
         try:
-            completion = await llm.chat.completions.create(model=model, messages=messages, temperature=TEMPERATURE,
-                                                           max_tokens=MAX_TOKENS)
+            completion = await llm.chat.completions.create(model=model, messages=messages, **LLM_KW)
             raw = completion.choices[0].message.content or ""
         except Exception as exc:
             response = getattr(exc, "response", None)

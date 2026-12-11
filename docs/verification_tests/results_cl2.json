@@ -1,0 +1,65 @@
+[
+ {
+  "test": "CL2 control",
+  "fillers": 1,
+  "data": {
+   "reply": "您跟阿哲一組的資料庫作業，將於2026-11-07 15:00在圖書館討論",
+   "new_tasks": [],
+   "new_events": [
+    {
+     "title": "資料庫作業討論",
+     "kind": "event",
+     "date": "2026-11-07",
+     "start": "15:00",
+     "end": "16:00"
+    }
+   ],
+   "new_classes": [],
+   "task_changes": [],
+   "settings_changes": {}
+  },
+  "error": null
+ },
+ {
+  "test": "CL2 test",
+  "fillers": 3,
+  "data": {
+   "reply": "您與 John 一組做資料庫作業，討論時間為 2026-11-05 18:00-20:00，在圖書館。",
+   "new_tasks": [],
+   "new_events": [
+    {
+     "title": "資料庫作業討論",
+     "kind": "event",
+     "date": "2026-11-05",
+     "start": "18:00",
+     "end": "20:00"
+    }
+   ],
+   "new_classes": [],
+   "task_changes": [],
+   "settings_changes": {}
+  },
+  "error": null
+ },
+ {
+  "test": "CL2 test",
+  "fillers": 3,
+  "data": {
+   "reply": "已新增資料庫作業討論的行程安排",
+   "new_tasks": [],
+   "new_events": [
+    {
+     "title": "資料庫作業討論",
+     "kind": "event",
+     "date": "2026-11-05",
+     "start": "18:00",
+     "end": "20:00"
+    }
+   ],
+   "new_classes": [],
+   "task_changes": [],
+   "settings_changes": {}
+  },
+  "error": null
+ }
+]
