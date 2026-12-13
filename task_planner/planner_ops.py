@@ -7,11 +7,14 @@ MCP server 的寫入工具和 simulate_change / propose_reschedule 共用這裡�
 from __future__ import annotations
 
 import copy
+import hashlib
+import json
 from datetime import date, timedelta
 from typing import Any
 from uuid import uuid4
 
 import planner_core as core
+import schedule_memory
 
 MAX_PARTICIPANTS = 10
 MAX_IMPORT = 60
@@ -138,8 +141,13 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
                          "participants": _participants(raw.get("participants") or []),
                          "priority": _priority(raw.get("priority") or "normal"),
                          "notes": str(raw.get("notes") or "").strip()[:300]}
-    if kind == "class":
+    repeat = raw.get("repeat") or "none"
+    if repeat not in ("none", "weekly"):
+        raise ValueError("repeat 必須是 none 或 weekly。")
+    if kind == "class" or repeat == "weekly":
         e["weekday"] = _weekday(raw.get("weekday"))
+        if kind != "class":
+            e["repeat"] = "weekly"
         for k in ("from", "until"):
             if raw.get(k):
                 e[k] = core.parse_date(raw[k]).isoformat()
@@ -152,12 +160,12 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
 
 def add_event(data: dict, title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
-              priority: str = "normal", notes: str = "") -> str:
+              priority: str = "normal", notes: str = "", repeat: str = "none") -> str:
     e = build_event(data, {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
-                           "place": place, "participants": participants or [], "priority": priority, "notes": notes})
+                           "place": place, "participants": participants or [], "priority": priority, "notes": notes, "repeat": repeat})
     e = {"id": _new_id(data, "e"), **e}
     data["events"].append(e)
-    when = f"每週{core.WEEKDAYS[e['weekday']]}" if kind == "class" else core.md(e["date"])
+    when = f"每週{core.WEEKDAYS[e['weekday']]}" if core.is_weekly(e) else core.md(e["date"])
     return f"已加入行事曆 {e['id']}「{e['title']}」（{when} {e['start']}–{e['end']}）。"
 
 
@@ -183,11 +191,13 @@ def add_events(data: dict, events: list[dict[str, Any]]) -> str:
 def update_event(data: dict, event_id: str, title: str | None = None, kind: str | None = None,
                  date: str | None = None, start: str | None = None, end: str | None = None,
                  weekday: int | None = None, place: str | None = None, participants: list[str] | None = None,
-                 priority: str | None = None, notes: str | None = None) -> str:
+                 priority: str | None = None, notes: str | None = None, repeat: str | None = None) -> str:
     e = find_event(data, event_id)
+    if e.get("block_range_id"):
+        raise ValueError("請到「什麼時候可以讀書」修改這段不能讀書的日期與行程名稱。")
     raw = {**e}
     for k, v in {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
-                 "place": place, "participants": participants, "priority": priority, "notes": notes}.items():
+                 "place": place, "participants": participants, "priority": priority, "notes": notes, "repeat": repeat}.items():
         if v is not None:
             raw[k] = v
     new = build_event(data, raw)
@@ -196,8 +206,35 @@ def update_event(data: dict, event_id: str, title: str | None = None, kind: str 
     return f"已更新 {e['id']}「{e['title']}」。"
 
 
+def sync_schedule_note(data: dict, note: dict) -> dict | None:
+    """把有明確星期與起訖時間的筆記同步成每週活動；同一行程只建立一次。"""
+    event = schedule_memory.parse_weekly_event(note["text"])
+    if not event:
+        return None
+    found = next((e for e in data["events"] if core.is_weekly(e) and e.get("weekday") == event["weekday"]
+                  and e["start"] == event["start"] and e["end"] == event["end"]
+                  and schedule_memory.normalize(e["title"]) == event["title"]), None)
+    if found is None:
+        add_event(data, **event)
+        found = data["events"][-1]
+        found["from"] = today(data).isoformat()
+    note["calendar_event_id"] = found["id"]
+    return found
+
+
+def sync_schedule_notes(data: dict) -> None:
+    for note in data.get("notes", []):
+        # 使用者刪除行程後，原筆記仍保留連結；重新啟動不會擅自把刪掉的行程生回來。
+        if "calendar_event_id" not in note and note.get("calendar_sync") is not False:
+            sync_schedule_note(data, note)
+
+
 def delete_event(data: dict, event_id: str) -> str:
     e = find_event(data, event_id)
+    if e.get("block_range_id"):
+        ranges = [r for r in data["settings"].get("blocked_ranges") or [] if r["id"] != e["block_range_id"]]
+        set_blocked_ranges(data, ranges)
+        return f"已取消「{e['title']}」與這段不能讀書的日期。"
     data["events"].remove(e)
     data.get("reschedule_proposals", {}).pop(e["id"], None)
     return f"已從行事曆刪除「{e['title']}」。"
@@ -474,12 +511,239 @@ def reschedule_missed(data: dict, session_id: str = "", goal_id: str = "") -> st
     return f"已補排 {len(moved)} 段：" + "、".join(moved) + "。"
 
 
+# 補排先在副本上預覽；確認時重新驗證同一份資料與使用者選定的時段，再一次寫入。
+def makeup_revision(data: dict) -> str:
+    snapshot = {k: data.get(k) for k in ("settings", "events", "goals", "sessions", "next_session")}
+    snapshot["today"] = today(data).isoformat()
+    return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+
+
+def _makeup_slot(data: dict, source: dict, length: int, slot: dict, another_day: bool = False) -> dict:
+    g, st = find_goal(data, source["goal_id"]), data["settings"]
+    d = core.parse_date(slot.get("date", ""))
+    t = today(data)
+    if not t <= d <= t + timedelta(days=14):
+        raise ValueError("補排日期需在今天到未來兩週內。")
+    if another_day and d.isoformat() <= source["date"]:
+        raise ValueError("重複排程請補排到原日期之後的其他日期。")
+    if g["type"] == "deadline" and d >= core.parse_date(g["due"]):
+        raise ValueError("補排需在目標截止日之前，請先調整日期或目標。")
+    start = core.minutes(core.check_time(slot.get("start", "")))
+    end = start + length
+    if not core.within_study_window(st, d, start, end) or end > 24 * 60:
+        raise ValueError("選定時段不在可讀書的時間內。")
+    floor = core.now_minute(st) if d == t else None
+    if (floor is not None and start < floor) or (d.isoformat() == source["date"] and start < core.minutes(source["end"])):
+        raise ValueError("不能補排到已經過去或原本回報的時段之前。")
+    occupied = core.day_busy(data, d, include_study_windows=True)
+    sessions = [s for s in data["sessions"] if s["date"] == d.isoformat() and s["status"] in ("planned", "done", "partial")]
+    occupied += [(core.minutes(s["start"]), core.minutes(s["end"])) for s in sessions]
+    if any(a < end and start < b for a, b in occupied):
+        raise ValueError("這個時段和行程或其他讀書時段重疊，請換一個時間。")
+    used = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions)
+    mine = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions if s["goal_id"] == g["id"])
+    if used + length > core.capacity_minutes(st, d) or mine + length > float(st["max_goal_hours_per_day"]) * 60:
+        raise ValueError("這天超過可讀書時數或單一目標每日上限，請換一天。")
+    return {"date": d.isoformat(), "start": core.hhmm(start), "end": core.hhmm(end)}
+
+
+def _free_makeup_hours(data: dict, source: dict, length: int) -> None:
+    """未完成的工作已包含在目標剩餘時數：挪用尚未固定的未來時段，避免再加一次。"""
+    candidates = sorted((s for s in data["sessions"] if s["goal_id"] == source["goal_id"]
+                         and s["status"] == "planned" and s["date"] >= today(data).isoformat()
+                         and not s.get("pinned") and s["id"] != source["id"]),
+                        key=lambda s: (s["date"], s["start"]))
+    for s in candidates:
+        if length <= 0:
+            break
+        size = core.minutes(s["end"]) - core.minutes(s["start"])
+        take = min(size, length)
+        if take == size:
+            data["sessions"].remove(s)
+        else:
+            s["start"] = core.hhmm(core.minutes(s["start"]) + take)
+        length -= take
+
+
+def _prepare_makeup(data: dict, action: str, args: dict, slots: list[dict] | None) -> tuple[dict, dict]:
+    if not isinstance(args, dict) or action not in ("report_session", "reschedule_missed", "move_sessions"):
+        raise ValueError("不支援的補排操作。")
+    trial = copy.deepcopy(data)
+    t = today(trial)
+    original = []
+    if action == "report_session":
+        original = [copy.deepcopy(find_session(trial, args.get("session_id", "")))]
+        if original[0].get("makeup_ids"):
+            raise ValueError("這段已回報並補排，請到行事曆查看。")
+        try:
+            message = report_session(trial, **args)
+        except TypeError as exc:
+            raise ValueError("回報參數有誤。") from exc
+    elif action == "move_sessions":
+        ids = args.get("session_ids")
+        if set(args) != {"session_ids"} or not isinstance(ids, list) or not 1 <= len(ids) <= 60 or any(not isinstance(i, str) for i in ids) or len(set(ids)) != len(ids):
+            raise ValueError("請選擇要移到其他日期的重複時段。")
+        eligible = {sid for group in core.repeated_sessions(trial, t) for sid in group["session_ids"]}
+        if not set(ids) <= eligible:
+            raise ValueError("這些時段已改變或沒有重複排程，請重新查看行事曆。")
+        original = [copy.deepcopy(find_session(trial, sid)) for sid in ids]
+        for sid in ids:
+            s = find_session(trial, sid)
+            s["status"], s["pinned"] = "moved", True
+        message = f"已把 {len(ids)} 段重複的目標時段補排到其他日期。"
+    else:
+        if set(args) - {"session_id", "goal_id"}:
+            raise ValueError("補排參數有誤。")
+        missed = core.missed_sessions(trial, t)
+        if args.get("session_id"):
+            s = find_session(trial, args["session_id"])
+            if s not in missed:
+                raise ValueError("這段已處理或不是待補排的時段。")
+            missed = [s]
+        elif args.get("goal_id"):
+            g = find_goal(trial, args["goal_id"])
+            missed = [s for s in missed if s["goal_id"] == g["id"]]
+        if not missed:
+            raise ValueError("沒有需要補排的時段。")
+        original = copy.deepcopy(missed)
+        for s in missed:
+            s["status"], s["pinned"] = "moved", True
+        message = f"已補排 {len(missed)} 段讀書時段。"
+
+    work = []
+    for source in original:
+        s = find_session(trial, source["id"])
+        g = find_goal(trial, s["goal_id"])
+        length = core.minutes(s["end"]) - core.minutes(s["start"])
+        if action == "report_session":
+            if s["status"] == "done" or args.get("stage_done") or g.get("done"):
+                continue
+            length -= int(s.get("done_minutes", 0))
+        work.append((source, length))
+        if action != "move_sessions":
+            _free_makeup_hours(trial, source, length)
+    if slots is not None:
+        if not isinstance(slots, list) or any(not isinstance(s, dict) for s in slots):
+            raise ValueError("補排時段格式有誤。")
+        if len(slots) != len(work) or {s.get("source_id") for s in slots} != {s["id"] for s, _ in work}:
+            raise ValueError("補排時段不完整，請重新預覽。")
+    placements = []
+    for source, length in work:
+        if slots is not None:
+            chosen = next(s for s in slots if s["source_id"] == source["id"])
+            chosen = _makeup_slot(trial, source, length, chosen, action == "move_sessions")
+        else:
+            chosen = None
+            days = list(range(15))
+            if action == "move_sessions":
+                days.sort(key=lambda i: (any(s["goal_id"] == source["goal_id"] and s["date"] == (t + timedelta(days=i)).isoformat()
+                    and s["status"] in ("planned", "done", "partial") for s in trial["sessions"]), i))
+            for i in days:
+                d = t + timedelta(days=i)
+                lo, hi = core.window(trial["settings"], d)
+                occupied = core.day_busy(trial, d, include_study_windows=True) + [(core.minutes(s["start"]), core.minutes(s["end"]))
+                    for s in trial["sessions"] if s["date"] == d.isoformat() and s["status"] in ("planned", "done", "partial")]
+                floor = core.now_minute(trial["settings"]) if d == t else None
+                lo = max(lo, floor or 0, core.minutes(source["end"]) if source["date"] == d.isoformat() else 0)
+                start = core.first_fit(lo, hi, occupied, length)
+                if start is None:
+                    continue
+                try:
+                    chosen = _makeup_slot(trial, source, length, {"date": d.isoformat(), "start": core.hhmm(start)}, action == "move_sessions")
+                    break
+                except ValueError:
+                    continue
+            if chosen is None:
+                raise ValueError("未來兩週、截止日前找不到足夠的空檔，請先調整可讀書時間或目標。")
+        n = int(trial.get("next_session", 1))
+        trial["next_session"] = n + 1
+        new = {"id": f"s{n}", "goal_id": source["goal_id"], **chosen, "stage": source.get("stage"),
+               "status": "planned", "pinned": True, "from": source["id"]}
+        if action == "move_sessions" and find_goal(trial, source["goal_id"])["type"] == "weekly":
+            # 跨週補排仍屬於原週的安排，不能在原週自動再生出同一份工作。
+            new["makeup_week"] = source.get("makeup_week") or core.week_range(core.parse_date(source["date"]))[0]
+        trial["sessions"].append(new)
+        find_session(trial, source["id"]).setdefault("makeup_ids", []).append(new["id"])
+        g = find_goal(trial, source["goal_id"])
+        placements.append({"source_id": source["id"], "goal": g["title"], "from": source, "to": dict(new), "minutes": length})
+    replan(trial, cause=action)
+    # 原始回報是過去的時段，不會包含在一般的未來排程 diff 裡，另外保留明確的前後日期。
+    changes = core.diff_sessions(data["sessions"], trial["sessions"], trial["goals"], t)
+    preview = {"revision": makeup_revision(data), "message": message, "placements": placements,
+               "changes": changes, "sessions": trial["sessions"],
+               "min_date": t.isoformat(), "max_date": (t + timedelta(days=14)).isoformat()}
+    return trial, preview
+
+
+def preview_makeup(data: dict, action: str, args: dict, slots: list[dict] | None = None) -> dict:
+    return _prepare_makeup(data, action, args, slots)[1]
+
+
+def confirm_makeup(data: dict, action: str, args: dict, revision: str, slots: list[dict]) -> dict:
+    if revision != makeup_revision(data):
+        raise ValueError("行事曆已更新，請重新預覽補排時間再確認。")
+    trial, result = _prepare_makeup(data, action, args, slots)
+    data.clear()
+    data.update(trial)
+    return result
+
+
+def set_blocked_ranges(data: dict, ranges: list[dict]) -> None:
+    if not isinstance(ranges, list) or len(ranges) > 100:
+        raise ValueError("不能讀書的日期需是日期區間清單，一次最多 100 段。")
+    normalized, days, ids = [], set(), set()
+    for raw in ranges:
+        if not isinstance(raw, dict):
+            raise ValueError("日期區間格式有誤。")
+        start = core.parse_date(raw.get("start"))
+        end = core.parse_date(raw.get("end") or raw.get("start"))
+        if end < start or (end - start).days >= 366:
+            raise ValueError("結束日期不可早於開始日期，每段日期區間最多一年。")
+        rid = str(raw.get("id") or uuid4().hex[:12])[:80]
+        if rid in ids:
+            raise ValueError("日期區間重複，請重新加入。")
+        ids.add(rid)
+        title = " ".join(str(raw.get("title") or "").split())[:40]
+        normalized.append({"id": rid, "start": start.isoformat(), "end": end.isoformat(), "title": title})
+        days.update((start + timedelta(days=i)).isoformat() for i in range((end - start).days + 1))
+    events = [e for e in data["events"] if not e.get("block_range_id")]
+    for r in normalized:
+        if r["title"]:
+            events.append({"id": f"blocked-{r['id']}", "title": r["title"], "kind": "event", "date": r["start"],
+                           "end_date": r["end"], "start": "00:00", "end": "23:59", "all_day": True,
+                           "block_range_id": r["id"], "place": "", "participants": [], "priority": "normal", "notes": ""})
+    data["settings"]["blocked_ranges"] = normalized
+    data["settings"]["blocked_dates"] = sorted(days)
+    data["events"] = events
+
+
+def _ranges_from_dates(data: dict, dates: list[str]) -> list[dict]:
+    """兼容舊的單日 API：保留仍在範圍內的行程名稱，移除的日期不再占住行事曆。"""
+    remaining = set(dates)
+    ranges = []
+    for old in data["settings"].get("blocked_ranges") or []:
+        days = sorted(d for d in remaining if old["start"] <= d <= old["end"])
+        blocks = []
+        for day in days:
+            if blocks and core.parse_date(day) == core.parse_date(blocks[-1][1]) + timedelta(days=1):
+                blocks[-1][1] = day
+            else:
+                blocks.append([day, day])
+        for i, (start, end) in enumerate(blocks):
+            ranges.append({"id": old["id"] if i == 0 else f"{old['id']}-{i}", "start": start, "end": end, "title": old["title"]})
+        remaining.difference_update(days)
+    ranges.extend({"id": f"date-{d}", "start": d, "end": d, "title": ""} for d in sorted(remaining))
+    return ranges
+
+
 def update_settings(data: dict, weekday_hours: float | None = None, weekend_hours: float | None = None,
                     max_goal_hours_per_day: float | None = None, session_minutes: int | None = None,
                     weekday_window: list[str] | None = None, weekend_window: list[str] | None = None,
                     blocked_dates: list[str] | None = None, today: str | None = None,
-                    checkin_time: str | None = None) -> str:
-    s = data["settings"]
+                    checkin_time: str | None = None, weekday_windows: list[list[str]] | None = None,
+                    weekend_windows: list[list[str]] | None = None, blocked_ranges: list[dict] | None = None) -> str:
+    trial = copy.deepcopy(data)
+    s = trial["settings"]
     if checkin_time is not None:
         s["checkin_time"] = core.check_time(checkin_time)
     if weekday_hours is not None:
@@ -497,11 +761,22 @@ def update_settings(data: dict, weekday_hours: float | None = None, weekend_hour
         if val is not None:
             if not isinstance(val, list) or len(val) != 2:
                 raise ValueError(f"{key} 需是 [開始, 結束]，例如 [\"18:00\", \"23:00\"]")
-            s[key] = list(_span(val[0], val[1]))
-    if blocked_dates is not None:
-        s["blocked_dates"] = sorted({core.parse_date(d).isoformat() for d in blocked_dates})
+            s[key] = core.normalize_windows([val])[0]
+            s[key + "s"] = None
+    for key, val in (("weekday_windows", weekday_windows), ("weekend_windows", weekend_windows)):
+        if val is not None:
+            s[key] = core.normalize_windows(val)
+            if s[key]:
+                s[key[:-1]] = [s[key][0][0], s[key][-1][1]]
+    if blocked_ranges is not None:
+        set_blocked_ranges(trial, blocked_ranges)
+    elif blocked_dates is not None:
+        dates = sorted({core.parse_date(d).isoformat() for d in blocked_dates})
+        set_blocked_ranges(trial, _ranges_from_dates(trial, dates))
     if today is not None:
         s["today"] = core.parse_date(today).isoformat() if today else None
+    data["settings"] = s
+    data["events"] = trial["events"]
     return "排程條件已更新。"
 
 
@@ -657,7 +932,7 @@ def validate_events(data: dict, items: list[Any]) -> dict[str, Any]:
 def propose_reschedule(data: dict, event_id: str, candidates: list[dict]) -> dict[str, Any]:
     """對每個候選時段試算「把行程移過去」的影響，依新增問題數排序。不寫入。"""
     e = find_event(data, event_id)
-    if e["kind"] == "class":
+    if core.is_weekly(e) or e.get("all_day"):
         raise ValueError("每週的課不能用改期協調移動。")
     if not isinstance(candidates, list) or not candidates:
         raise ValueError("candidate_slots 需是非空清單")
@@ -693,7 +968,7 @@ def save_reschedule_proposal(data: dict, event_id: str, expected_event: dict, sl
     event = find_event(data, event_id)
     if event != expected_event:
         raise ValueError("原行程已更新，請重新開啟改期協調。")
-    if event["kind"] != "event":
+    if event["kind"] != "event" or core.is_weekly(event) or event.get("all_day"):
         raise ValueError("固定的課或考試不能用改期協調移動。")
     current = get_reschedule_proposal(data, event["id"])
     if ((current or {}).get("id", "") != replace_id

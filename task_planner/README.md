@@ -66,10 +66,15 @@ LLM 使用上一層 `.env` 的 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`�
 ### 監督
 
 - **今天**：今天要讀的時段可以打勾，做完的時段會在行事曆上開一朵花
-- **沒做到**：過去 7 天沒打勾的時段會出現在最上面，可以〔補排〕（補到最近的空檔）、〔其實有做〕、〔不補了〕
+- **沒做到**：過去 7 天沒打勾的時段會出現在最上面，可以〔沒做，補排〕、〔已完成〕、〔不補了〕。補排先跳到行事曆預覽原日期與新日期，播放移動動畫；可自行選日期與開始時間，重新檢查後按〔確認並儲存〕才寫入。取消預覽不會修改回報或行事曆。
 - **學習回顧 → 每週**：看各目標的計畫與完成時數；目前這週有落後時，可以補排、降低每週時數或延後可調整的截止日。
 - **目標頁**：進度條、目前在哪個階段、照現在的計畫哪天能做完；「編輯目標與階段」可以改每個階段的名稱、時數、日期，提早讀完的打勾
-- **在今天清單回報**：做完直接打勾。「部分完成」可填實際分鐘數與做到哪裡，過期時段也能從「待補回報」填同一份表單。設定頁的回報提醒預設 21:00，可另外開啟瀏覽器通知。
+- **在今天清單回報**：做完直接打勾。「部分完成」可填實際分鐘數與做到哪裡，過期時段也能從「待補回報」填同一份表單；只補剩下的分鐘數並保留原階段，先預覽、確認後儲存。設定頁的回報提醒預設 21:00，可另外開啟瀏覽器通知。
+- **待處理的撞期**：可直接修改任一相關行程的日期／時間，或跳到撞期當天的行事曆；一般活動仍可使用改期協調。
+- **同日重複目標**：同一天同一目標排了兩段以上（階段不同也算），會詢問是否把尚未做的多餘時段移到其他日期。可選擇先保留，或開啟「確認補排時間」行事曆，在月曆下方確認後才儲存；相同安排不會反覆詢問。
+- **補排後的原日期**：「沒做」的原時段不再出現在今天清單、行事曆或日期標記上，回顧仍保留回報。部分完成只在原日期顯示實際完成的分鐘數，剩餘時間顯示在補排的新日期。
+- **記住固定行程**：例如「幫我記得我每個禮拜三下午 3～5 點有讀書會」會同步記憶與每週三 15:00–17:00 的活動；簡繁體重複告知不會建立重複行程。既有筆記的明確每週行程首次載入也會同步。一般偏好與「只記筆記、不新增行程」不會放進行事曆。
+- **助理回覆**：聊天只顯示文字與必要的操作確認，不在訊息下方顯示 Guard、Planner、工具名稱或執行標籤；詳細紀錄仍可在設定查看。
   做了一部分只算實際分鐘數，剩下的和沒做的時數自動排到之後（沒做的從明天開始），並告訴你排到哪；
   勾「這個階段讀完了」會把沒用到的時數扣掉，之後改排下一個階段（`report_session`）
 - **數據**：今天完成幾段、這週完成幾段與時數、完成率、連續幾天有讀，以及這週每天的長條圖
@@ -89,7 +94,7 @@ planner_web.py  ← Host：Starlette + 2 個 MCP Client + Cloudflare LLM
    │   Importer（vision LLM＋規則）：讀截圖，只能呼叫 validate_events，不能寫入
    │  MCP (stdio)                         │  MCP (stdio)
 planner_server_mcp.py                group_server_mcp.py
-  36 工具、5 資源＋1 範本、3 prompt     協調訊息：2 工具、1 資源（不存任何人的資料）
+  38 工具、5 資源＋1 範本、3 prompt     協調訊息：2 工具、1 資源（不存任何人的資料）
    │                                     │
 planner_core.py / planner_ops.py     （不存資料）
   排程、監督、優先政策、空檔、試算、驗證
@@ -149,8 +154,8 @@ planner_core.py / planner_ops.py     （不存資料）
 
 | 類型 | 名稱 |
 |---|---|
-| 讀取工具 | `get_planner_state`、`get_today`、`get_calendar`、`get_event`、`list_goals`、`weekly_review`、`check_plan`、`resolve_conflicts`、`check_event`、`find_free_time`、`get_busy_times`、`simulate_change`、`propose_reschedule`、`propose_stages`、`validate_events`、`search_notes`、`get_report` |
-| 寫入工具 | `add_event`、`add_events`、`update_event`、`delete_event`、`add_goal`、`update_goal`、`delete_goal`、`set_goal_stages`、`mark_session`、`report_session`、`reschedule_missed`、`update_settings`、`save_note`、`delete_note`、`switch_dataset`（只有設定頁能用） |
+| 讀取工具 | `get_planner_state`、`get_today`、`get_calendar`、`get_event`、`list_goals`、`weekly_review`、`check_plan`、`resolve_conflicts`、`check_event`、`find_free_time`、`get_busy_times`、`simulate_change`、`propose_reschedule`、`propose_stages`、`validate_events`、`search_notes`、`get_report`、`preview_makeup` |
+| 寫入工具 | `add_event`、`add_events`、`update_event`、`delete_event`、`add_goal`、`update_goal`、`delete_goal`、`set_goal_stages`、`mark_session`、`report_session`、`reschedule_missed`、`confirm_makeup`（使用者確認補排後使用）、`update_settings`、`save_note`、`delete_note`、`switch_dataset`（只有設定頁能用） |
 | Resources | `planner://calendar`、`planner://goals`、`planner://today`、`planner://policy`、`planner://notes`、`planner://week/{week_start}` |
 | Prompts | `goal_stages`（分階段）、`read_calendar_image`（讀截圖）、`planner_agent`（Planner 系統提示） |
 | 訊息 Server 工具 | `draft_reschedule_message`、`tally_replies` |
@@ -162,7 +167,7 @@ planner_core.py / planner_ops.py     （不存資料）
 .\.venv_mcp\Scripts\python.exe -m unittest discover -s task_planner\tests -v
 ```
 
-不需要網路或金鑰，共 95 個測試：排程規則、分階段、範圍解析與時數估算、存檔前撞期檢查、回覆統計、沒做到與補排、每週回顧（考試不建議延後）、撞期政策、空檔搜尋、
+不需要網路或金鑰，共 131 個測試：排程規則、分階段、範圍解析與時數估算、存檔前撞期檢查、回覆統計、沒做到與補排、多段可讀書時間與全天日期區間、每週回顧（考試不建議延後）、撞期政策、空檔搜尋、
 試算、截圖匯入驗證、記憶搜尋、Guard 意圖分類、Auditor 驗證、MCP 介面與展示資料，
 以及 500 個隨機情境的排程性質測試（不超過每日上限、不排到過去、不跟行程重疊、截止前完成、排不完一定會警告）。
 v3 新增（`test_v3.py`、`test_host.py`）：排程不亂動、挪動會說出挪到哪、晚上回報（一部分／沒做／階段提早完成）、數據與日報週報、
@@ -171,8 +176,16 @@ v3 新增（`test_v3.py`、`test_host.py`）：排程不亂動、挪動會說出
 
 ## 介面
 
+本次完整變更與驗證結果見 [更新紀錄](CHANGELOG.md)。
+
 手機版版面：底部分頁列「今天、行事曆、目標、設定」，右上角的花朵圖示是花語助理，每一頁都按得到。
 行事曆有週／月兩種檢視；新增目標、行程、截圖匯入、改期協調都從底部滑出。
+
+「什麼時候可以讀書」以每格 30 分鐘選取多段空檔，平日、週末各分上午與下午，讀書時段不會跨越未選取的空檔。
+每個上午、下午各以單排 24 格顯示，兩格之間標示整點。手機按住格子滑動、電腦按住滑鼠拖曳即可連續選取；從已選取的格子開始滑動則連續取消，單點與鍵盤操作仍可使用。
+不能讀書的日子可一次選起訖日期（含首尾），選填行程名稱後會在行事曆顯示全天行程；不填則只標示不能讀書。
+起訖日期共用同一個日曆，先點起始日、再點結束日，支援跨月選取；只點一天後點日曆外面即帶入單日，按 Escape 可取消這次日期選取。
+時間、每日上限與日期區間都在按「確認」後一起儲存並重排；「取消」還原未儲存的修改。修改或移除日期區間也會同步調整其行事曆行程。
 
 溫柔婉約的花卉風格：霧玫瑰、鼠尾草綠、淡紫與香檳色，標題用 Noto Serif TC。所有插圖都是手繪花草線稿 SVG，
 做完的讀書時段會在行事曆上開花。會遵守系統的「減少動態效果」設定，設定頁也有開關可以手動切換。

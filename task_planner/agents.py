@@ -17,21 +17,23 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
+import schedule_memory
+import planner_core as core
 
 WRITE_TOOLS = {"add_event", "add_events", "update_event", "delete_event", "add_goal", "update_goal", "delete_goal",
-               "set_goal_stages", "mark_session", "report_session", "reschedule_missed", "update_settings"}
+               "set_goal_stages", "mark_session", "report_session", "reschedule_missed", "update_settings", "confirm_makeup"}
 READ_TOOLS = {"get_today", "get_calendar", "get_event", "list_goals", "weekly_review", "check_plan",
               "resolve_conflicts", "simulate_change", "propose_stages", "search_notes", "check_event", "find_free_time",
               "get_report"}
 AGENT_SCOPES: dict[str, set[str]] = {
-    "Planner": {*READ_TOOLS, "save_note", *WRITE_TOOLS},
+    "Planner": {*READ_TOOLS, "save_note", *(WRITE_TOOLS - {"confirm_makeup"})},
     "Auditor": {"simulate_change", "check_plan", "get_planner_state"},
     "Coordinator": {"get_event", "find_free_time", "propose_reschedule", "draft_reschedule_message", "tally_replies"},
     "Memory": {"search_notes"},
     "Importer": {"validate_events"},
     "User": {"get_planner_state", "propose_stages", "validate_events", "check_event", "save_note", "delete_note",
              "switch_dataset", "get_report", "get_reschedule_proposal", "save_reschedule_proposal",
-             "save_reschedule_replies", "apply_reschedule", *WRITE_TOOLS},
+             "save_reschedule_replies", "apply_reschedule", "preview_makeup", *WRITE_TOOLS},
     "Reporter": {"get_report"},
 }
 
@@ -51,6 +53,9 @@ def classify_intent(message: str) -> str:
     text = str(message)
     if NEGATED.search(text):
         return "statement"
+    if schedule_memory.is_memory_request(text) and (schedule_memory.parse_weekly_event(text)
+            or re.search(r"明天|後天|下週|下禮拜|\d{1,2}[/月]\d{1,2}", text)):
+        return "command"
     if GOAL.search(text) and not QUESTION.search(text):
         return "command"  # 「我 3/1 要考多益」「每週要運動 3 小時」＝請助理建立目標
     if COMMAND.search(text):
@@ -121,6 +126,8 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 want = round(float(want) * 2) / 2
             if k == "weekday" and isinstance(want, str) and want.isdigit():
                 want = int(want)
+            if k == "repeat" and want == "none":
+                got = got or "none"
             if got != want and not (k == "participants" and sorted(got or []) == sorted(want or [])):
                 wrong.append(k)
         return not wrong, "欄位都已更新" if not wrong else f"這些欄位沒有改成功：{wrong}"
@@ -134,6 +141,19 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         if ok and tool == "report_session" and args.get("status") == "partial":
             ok = s.get("done_minutes") == int(args.get("minutes") or 0)
         return ok, "狀態已更新" if ok else "狀態沒有改成功"
+    if tool == "confirm_makeup":
+        for slot in args.get("slots", []):
+            found = any(s.get("from") == slot["source_id"] and s["date"] == slot["date"]
+                        and s["start"] == slot["start"] and s["status"] == "planned" and s.get("pinned")
+                        for s in after["sessions"])
+            if not found:
+                return False, "補排時間和確認的日期不同"
+        if args.get("action") == "report_session":
+            return verify_write("report_session", args["args"], before, after)
+        if any(not any(s["id"] == slot["source_id"] and s["status"] == "moved" for s in after["sessions"])
+               for slot in args.get("slots", [])):
+            return False, "原本的時段沒有移除"
+        return True, f"已驗證 {len(args.get('slots', []))} 段補排日期"
     if tool == "reschedule_missed":
         moved = sum(s["status"] == "moved" for s in after["sessions"]) - sum(
             s["status"] == "moved" for s in before["sessions"])
@@ -150,6 +170,13 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 v = v or None
             elif k in ("weekday_window", "weekend_window"):
                 v = list(v)
+            elif k in ("weekday_windows", "weekend_windows"):
+                v = core.normalize_windows(v)
+            elif k == "blocked_ranges":
+                summary = lambda rows: [(r["start"], r.get("end") or r["start"], " ".join(str(r.get("title") or "").split())[:40]) for r in rows]
+                if summary(v) != summary(s.get(k) or []):
+                    wrong.append(k)
+                continue
             elif k == "session_minutes":
                 v = int(v)
             else:
@@ -163,7 +190,7 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
 def describe(tool: str, args: dict[str, Any], state: dict) -> str:
     """把待確認的修改寫成人看得懂的一句話。"""
     if tool == "add_event":
-        when = (f"每週{'一二三四五六日'[int(args['weekday'])]}" if args.get("kind") == "class" and args.get("weekday") is not None
+        when = (f"每週{'一二三四五六日'[int(args['weekday'])]}" if (args.get("kind") == "class" or args.get("repeat") == "weekly") and args.get("weekday") is not None
                 else args.get("date") or "未定日期")
         return f"在行事曆加入「{args.get('title', '')}」（{when} {args.get('start', '')}–{args.get('end', '')}）"
     if tool == "add_events":
@@ -213,6 +240,7 @@ FIELD_NAMES = {"title": "名稱", "kind": "類型", "date": "日期", "due": "�
                "total_hours": "總時數", "weekly_hours": "每週時數", "done": "完成", "scope": "範圍", "familiarity": "熟悉程度",
                "weekday_hours": "平日時數", "weekend_hours": "週末時數", "max_goal_hours_per_day": "單一目標每日上限",
                "session_minutes": "每段分鐘", "weekday_window": "平日時間", "weekend_window": "週末時間",
+               "weekday_windows": "平日空檔", "weekend_windows": "週末空檔", "blocked_ranges": "不能讀書的日期區間",
                "blocked_dates": "不可用日", "today": "模擬今天", "checkin_time": "晚上回報時間"}
 
 
@@ -225,6 +253,10 @@ def fmt(key: str, value: Any) -> str:
         return "是" if value else "否"
     if key in ("weekday_window", "weekend_window") and isinstance(value, list):
         return "–".join(value)
+    if key in ("weekday_windows", "weekend_windows"):
+        return "、".join("–".join(pair) for pair in value) or "沒有空檔"
+    if key == "blocked_ranges":
+        return "、".join(f"{r['start']}～{r.get('end') or r['start']} {r.get('title') or '不能讀書'}" for r in value) or "沒有不能讀書的日子"
     if isinstance(value, list):
         return "、".join(map(str, value)) or "無"
     return str(value)
@@ -273,7 +305,7 @@ async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str 
     if not ok:
         return {"ok": False, "error": text}
     event = json.loads(text)
-    if event["kind"] != "event" or not event.get("date"):
+    if event["kind"] != "event" or not event.get("date") or event.get("all_day"):
         return {"ok": False, "error": "固定的課或考試不能用改期協調移動。"}
     duration = (int(event["end"][:2]) * 60 + int(event["end"][3:])) - (int(event["start"][:2]) * 60 + int(event["start"][3:]))
     today = date.fromisoformat((await host.state())["today"])

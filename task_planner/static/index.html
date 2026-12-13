@@ -192,9 +192,6 @@ form.stack{display:flex;flex-direction:column;gap:12px}
 .msg .av{flex:none;width:34px;height:34px}
 .bubble{border:var(--line);border-radius:18px 18px 18px 6px;padding:9px 13px;background:var(--paper);overflow-wrap:anywhere;font-size:.92rem}
 .msg.me .bubble{background:var(--rose);border-color:var(--rose-d);border-radius:18px 18px 6px 18px}
-.trace{display:flex;gap:4px;flex-wrap:wrap;margin-top:6px}
-.trace .chip{font-size:.7rem;background:var(--sage);--kd:var(--sage-d)}
-.trace .chip.bad{background:var(--rose);--kd:var(--rose-d)}
 .sugs{display:flex;gap:6px;overflow-x:auto;padding:2px 2px 8px;margin-bottom:4px;scrollbar-width:none}
 .ask{display:flex;gap:8px}
 .typing span{display:inline-block;width:6px;height:6px;margin:0 2px;border-radius:50%;background:var(--rose-d);animation:breathe 1.2s infinite}
@@ -229,7 +226,6 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 .vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 
 /* 待確認修改、改期方案、訊息草稿、稽核紀錄 */
-.trace .chip.wait{background:var(--cream);--kd:var(--cream-d)}
 .pend{border:1px dashed var(--cream-d);border-radius:14px;padding:10px 12px;background:#FFFBF2;display:flex;flex-direction:column;gap:4px}
 .pend b{font-family:var(--serif);letter-spacing:.06em}
 .pend ul{margin:2px 0;padding-left:18px;font-size:.82rem}
@@ -424,6 +420,51 @@ details.more summary{cursor:pointer;font-size:.86rem;color:var(--ink-soft)}
 details.more[open] summary{margin-bottom:8px}
 .report{white-space:pre-wrap;font-family:var(--font);font-size:.86rem;line-height:1.65;background:#fff;border:var(--line);border-radius:14px;padding:12px;margin:0;max-height:52dvh;overflow:auto}
 .stages[data-editgoal]{cursor:pointer}
+#calendarCard{scroll-margin-top:80px}
+#makeupCard{border-top:var(--line);margin-top:14px;padding-top:12px}
+#makeupCard .acts{margin-top:14px}
+.makeup-edit{border-top:var(--line);padding-top:12px;margin-top:12px}
+.makeup-edit .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.makeup-error{color:#a94f61;margin:8px 0}
+.makeup-error:empty{display:none}
+.makeup-day{outline:2px dashed #9aa984;outline-offset:-3px}
+.makeup-origin{box-shadow:inset 0 0 0 2px #d7a5ad}
+.makeup-ghost{border:2px dashed #91a579;background:#f0f5e9;border-radius:14px;padding:12px;margin:10px 0}
+.makeup-traveller{position:fixed;z-index:100;pointer-events:none;background:#edf2e5;border:2px solid #91a579;border-radius:20px;padding:8px 14px;box-shadow:0 8px 20px #5b4e5230;color:#526347;font-weight:600}
+.makeup-arrived{animation:makeup-arrive 1.2s ease-out}
+.availability-group{border:var(--line);border-radius:16px;padding:12px}
+.availability-group h3{font-size:1rem;margin:0 0 8px}
+.time-half h4{font-size:.82rem;font-weight:500;color:var(--ink-soft);margin:10px 0 6px}
+.time-strip{padding:0 4px}
+.time-ruler{position:relative;height:20px;color:var(--ink-soft);font-size:.65rem;line-height:1}
+.time-ruler span{position:absolute;top:3px;transform:translateX(-50%);font-variant-numeric:tabular-nums}
+.availability-grid{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:2px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.time-slot{border:var(--line);background:#fff;border-radius:3px;min-width:0;height:34px;padding:0;cursor:pointer}
+.time-slot[aria-pressed="true"]{background:var(--sage);border-color:var(--sage-d);color:var(--ink)}
+.time-slot:focus-visible{outline:2px solid var(--rose-d);outline-offset:2px}
+.availability-summary{display:block;margin-top:8px;font-size:.78rem;line-height:1.5}
+.block-range-row{display:flex;align-items:center;gap:8px;border:var(--line);border-radius:12px;padding:9px 10px;margin-top:7px}
+.block-range-row .tx{flex:1;min-width:0}.block-range-row small{display:block}
+.block-date-trigger{width:100%;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:left;border:var(--line);border-radius:var(--r-s);background:#fff;padding:8px 11px;color:var(--ink);cursor:pointer;font-size:16px}
+.block-date-trigger svg{width:20px;height:20px;flex:none}
+.block-date-trigger:focus-visible,.block-date-day:focus-visible{outline:2px solid var(--rose-d);outline-offset:1px}
+.block-date-panel{margin-top:6px;padding:10px;border:var(--line);border-radius:14px;background:var(--paper);box-shadow:var(--shadow);scroll-margin-top:70px;scroll-margin-bottom:calc(var(--nav-h) + var(--safe-b) + 12px)}
+.block-date-head{display:flex;align-items:center;justify-content:space-between;gap:6px;color:var(--ink)}
+.block-date-head strong{font-size:.9rem;font-weight:500}
+.block-date-hint{display:block;font-size:.75rem;line-height:1.6;margin:6px 0}
+.block-date-week,.block-date-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px}
+.block-date-week{font-size:.73rem;text-align:center;margin-bottom:4px}
+.block-date-day{padding:0;min-width:0;height:32px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--ink);font:inherit;font-size:.83rem;cursor:pointer}
+.block-date-day.outside{color:var(--ink-soft);opacity:.55}
+.block-date-day.today{box-shadow:inset 0 -2px var(--sage-d)}
+.block-date-day.in-range{background:var(--rose);opacity:1}
+.block-date-day.range-edge{background:var(--rose-d);color:#fff;opacity:1}
+.block-date-day:hover{border-color:var(--rose-d)}
+.block-date-foot{display:flex;justify-content:space-between;gap:8px;margin-top:8px}
+.mc.blocked{background:repeating-linear-gradient(45deg,var(--paper) 0 6px,var(--rose) 6px 12px)}
+@keyframes makeup-arrive{0%{box-shadow:0 0 0 8px #b4c69780;transform:scale(.97)}100%{box-shadow:0 0 0 0 #b4c69700;transform:none}}
+@media(prefers-reduced-motion:reduce){.makeup-arrived{animation:none}}
+html[data-motion="reduce"] .makeup-arrived{animation:none}
 </style>
 </head>
 <body>
@@ -473,12 +514,12 @@ details.more[open] summary{margin-bottom:8px}
 
   <!-- 行事曆 -->
   <section class="page" id="page-cal" aria-labelledby="calH" hidden>
-    <div class="card">
+    <div class="card" id="calendarCard">
       <div class="card-head">
-        <h2 id="calH"><span class="orn"></span>行事曆</h2>
+        <h2 id="calH" tabindex="-1"><span class="orn"></span><span id="calTitle">行事曆</span></h2>
         <div class="seg" role="group" aria-label="檢視方式"><button type="button" data-view="week" aria-pressed="true">週</button><button type="button" data-view="month" aria-pressed="false">月</button></div>
       </div>
-      <small class="intro">在這裡查看、新增或匯入行程。還沒排時間的讀書和報告請到「目標」。</small>
+      <small class="intro" id="calIntro">在這裡查看、新增或匯入行程。還沒排時間的讀書和報告請到「目標」。</small>
       <div class="weekbar">
         <button class="btn sm" id="prevW" type="button" aria-label="上一段">‹</button>
         <span class="label" id="calLabel" aria-live="polite"></span>
@@ -492,7 +533,8 @@ details.more[open] summary{margin-bottom:8px}
         <span id="bloomLegend"></span>
         <button class="btn sm yellow" id="thisW" type="button">回到今天</button>
       </div>
-      <div class="acts">
+      <div id="makeupCard" hidden></div>
+      <div class="acts" id="calActions">
         <button class="btn sm purple" type="button" data-import>📷 匯入截圖</button>
         <button class="btn sm pink" type="button" data-newevent>＋ 行程</button>
       </div>
@@ -528,18 +570,13 @@ details.more[open] summary{margin-bottom:8px}
 
   <!-- 設定 -->
   <section class="page" id="page-settings" aria-labelledby="setH" hidden>
-    <div class="card">
+    <div class="card" id="availabilityCard">
       <h2 id="setH"><span class="orn"></span>什麼時候可以讀書</h2>
       <small>Bloomly 只會把讀書時段排在這些時間裡，而且會避開行事曆上的所有行程。</small>
       <form class="stack" id="setForm" style="margin-top:12px">
-        <div class="row2">
-          <label class="field">平日從<input class="tp" data-time name="wd_from" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="18:00" autocomplete="off" required></label>
-          <label class="field">到<input class="tp" data-time name="wd_to" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="18:00" autocomplete="off" required></label>
-        </div>
-        <div class="row2">
-          <label class="field">週末從<input class="tp" data-time name="we_from" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="18:00" autocomplete="off" required></label>
-          <label class="field">到<input class="tp" data-time name="we_to" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="18:00" autocomplete="off" required></label>
-        </div>
+        <small>每格 30 分鐘。按住滑過可連續選取；從綠色格子開始滑，就能連續取消。</small>
+        <div class="availability-group" id="weekdaySlots" role="group" aria-label="平日可讀書時間"></div>
+        <div class="availability-group" id="weekendSlots" role="group" aria-label="假日可讀書時間"></div>
         <div class="row2">
           <label class="field">平日每天最多（小時）<input type="number" name="weekday_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
           <label class="field">週末每天最多（小時）<input type="number" name="weekend_hours" min="0" max="16" step="0.5" inputmode="decimal"></label>
@@ -548,18 +585,30 @@ details.more[open] summary{margin-bottom:8px}
           <label class="field">同一個目標每天最多<input type="number" name="max_goal_hours_per_day" min="0.5" max="16" step="0.5" inputmode="decimal"></label>
           <label class="field">一段讀多久<select name="session_minutes"><option value="60">60 分鐘</option><option value="90">90 分鐘</option><option value="120">120 分鐘</option></select></label>
         </div>
-        <div class="field">不能讀書的日子（旅行、考試週前一天…）
-          <div style="display:flex;gap:8px"><input class="inp" type="date" id="blockIn" aria-label="新增不可用日期"><button class="btn sm yellow" type="button" id="blockAdd">加入</button></div>
-          <div id="blockChips" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"></div>
+        <div class="field" id="blockedEditor">不能讀書的日子（旅行、考試週前一天…）
+          <div id="blockDatePicker">
+            <button class="block-date-trigger" type="button" id="blockDatePick" aria-expanded="false" aria-controls="blockDatePanel">
+              <span id="blockDateText">選擇日期或日期區間</span>
+              <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/></svg>
+            </button>
+            <div class="block-date-panel" id="blockDatePanel" role="group" aria-label="不能讀書日期日曆" hidden>
+              <div class="block-date-head"><button class="btn icon sm" type="button" id="blockDatePrev" aria-label="日期日曆上一個月">‹</button>
+                <strong id="blockDateMonth" aria-live="polite"></strong>
+                <button class="btn icon sm" type="button" id="blockDateNext" aria-label="日期日曆下一個月">›</button></div>
+              <small class="block-date-hint" id="blockDateHint" aria-live="polite"></small>
+              <div class="block-date-week" aria-hidden="true"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>
+              <div class="block-date-days" id="blockDateDays"></div>
+              <div class="block-date-foot"><button class="btn sm" type="button" id="blockDateClear">清除日期</button><button class="btn sm" type="button" id="blockDateToday">選今天</button></div>
+            </div>
+            <input type="hidden" id="blockStart"><input type="hidden" id="blockEnd">
+          </div>
+          <label class="field">行程名稱（選填）<input class="inp" id="blockTitle" maxlength="40" placeholder="例如：出遊；不填就只標示不能讀書"></label>
+          <button class="btn sm yellow" type="button" id="blockAdd" style="align-self:flex-start">加入區間</button>
+          <div id="blockChips"></div>
         </div>
-        <div class="row2">
-          <label class="field">回報提醒時間<input class="tp" data-time name="checkin_time" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="21:00" autocomplete="off"></label>
-          <div class="field">到時間提醒我<button class="btn sm" type="button" id="notifyBtn" style="align-self:flex-start;margin-top:4px">開啟通知</button></div>
-        </div>
-        <label class="field">模擬「今天」（展示用，平常留空）<input type="date" name="today"></label>
         <div style="display:flex;gap:8px;flex-wrap:wrap">
-          <button class="btn pink" type="submit">套用並重新排程</button>
-          <button class="btn sm" type="button" id="realToday">回到真實今天</button>
+          <button class="btn" type="button" id="setCancel">取消</button>
+          <button class="btn pink" type="submit">確認</button>
         </div>
       </form>
     </div>
@@ -675,6 +724,7 @@ details.more[open] summary{margin-bottom:8px}
         <label><input type="radio" name="kind" value="event" checked><span>活動</span></label>
       </div>
       <label class="field">名稱<input name="title" required maxlength="40" placeholder="例如：讀書會"></label>
+      <label class="field" data-repeat-field>重複<select name="repeat"><option value="none">不重複</option><option value="weekly">每週</option></select></label>
       <div class="row2">
         <label class="field" data-once>日期<input type="date" name="date"></label>
         <label class="field" data-weekly hidden>每週<select name="weekday"></select></label>
@@ -760,6 +810,13 @@ const WD = ["日","一","二","三","四","五","六"];
 const WDN = ["一","二","三","四","五","六","日"]; // 0 = 週一（和後端一致）
 let S = null, AI = false, busy = false, page = null, view = "week", anchor = null, selected = null;
 let PEOPLE = [], GROUP_OK = true, WARN = [];
+let MAKEUP = null;
+let SET_DRAFT = null, SET_DIRTY = false, editingBlock = null;
+let availabilityGesture = null, availabilityClickUntil = 0;
+let blockedDatePicker = null;
+let repeatCheckTimer = null, repeatPromptActive = false;
+let seenRepeated = new Set();
+try { seenRepeated = new Set(JSON.parse(localStorage.getItem("seenRepeatedGoals") || "[]")); } catch (e) {}
 function applyState(r) {
   if (r.state) S = r.state;
   if (r.people) PEOPLE = r.people;
@@ -819,6 +876,7 @@ $("#tabbar").innerHTML = PAGES.map(([k, l, ic]) =>
 function show(p) {
   if (!PAGES.some(([k]) => k === p) && p !== "chat") p = "today";  // 助理不在導覽列，從頁首圖示進來
   if (p === page) return;
+  closeBlockedDatePicker();
   page = p;
   document.querySelectorAll(".page").forEach(s => {
     const on = s.id === `page-${p}`;
@@ -831,6 +889,7 @@ function show(p) {
   if (p === "cal") renderCal(true);
   if (p === "chat") $("#chat").scrollTop = $("#chat").scrollHeight;
   if (p === "settings") loadAudit();
+  queueRepeatedCheck();
 }
 addEventListener("hashchange", () => show(location.hash.slice(1)));
 
@@ -1029,10 +1088,11 @@ async function load() {
   if (!response.ok) throw new Error("行事曆資料無法載入");
   const r = await response.json();
   if (!r.state) throw new Error("沒有收到行事曆資料");
+  if (r.api_version !== 8) throw new Error("系統程式已更新，請重新啟動 Bloomly 本機服務，再按重試。");
   applyState(r);
   anchor = S.today; selected = S.today;
   render();
-  loadPolicy(); loadAudit(); syncNotifyBtn();
+  loadPolicy(); loadAudit();
 }
 async function loadPolicy() {
   try {
@@ -1072,12 +1132,21 @@ const eventOf = id => S.events.find(e => e.id === id);
 const tone = gid => `g${Math.max(0, S.goals.findIndex(g => g.id === gid)) % 4}`;
 const toneFill = gid => TONES[Math.max(0, S.goals.findIndex(g => g.id === gid)) % 4];
 const flavor = g => g.type === "weekly" ? "weekly" : /考|測驗|多益|toeic|ielts|托福|toefl|檢定|證照|日檢|jlpt|gept|exam|quiz|test/i.test(g.title) ? "exam" : /報告|作業|專題|論文|企劃|簡報|project|paper|report/i.test(g.title) ? "report" : "event";
-const occurs = (e, day) => e.kind === "class"
+const weeklyEvent = e => e.kind === "class" || e.repeat === "weekly";
+const occurs = (e, day) => weeklyEvent(e)
   ? e.weekday === wd0(day) && (!e.from || e.from <= day) && (!e.until || day <= e.until)
-  : e.date === day;
+  : e.all_day && e.end_date ? e.date <= day && day <= e.end_date : e.date === day;
 const eventsOn = day => S.events.filter(e => occurs(e, day)).sort((a, b) => a.start.localeCompare(b.start));
-const SHOWN = ["planned", "done", "partial", "missed"];
-const sessionsOn = day => S.sessions.filter(s => s.date === day && SHOWN.includes(s.status)).sort((a, b) => a.start.localeCompare(b.start));
+const SHOWN = ["planned", "done", "partial"];
+function calendarSession(s) {
+  if (!SHOWN.includes(s.status)) return null;
+  if (s.status !== "partial") return s;
+  const done = Math.min(Math.round(hrs(s) * 60), Math.max(0, +s.done_minutes || 0));
+  if (!done) return null;
+  const end = +s.start.slice(0, 2) * 60 + +s.start.slice(3) + done;
+  return {...s, end: `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`};
+}
+const sessionsOn = day => (MAKEUP?.preview.sessions || S.sessions).filter(s => s.date === day).map(calendarSession).filter(Boolean).sort((a, b) => a.start.localeCompare(b.start));
 const duesOn = day => S.goals.filter(g => g.type === "deadline" && !g.done && g.due === day);
 const sessLabel = s => `${esc(goalOf(s.goal_id)?.title || "")}${s.stage ? `｜${esc(s.stage)}` : ""}`;
 const hrs = s => ((+s.end.slice(0,2)*60 + +s.end.slice(3)) - (+s.start.slice(0,2)*60 + +s.start.slice(3))) / 60;
@@ -1109,14 +1178,14 @@ function sessRow(s, {check = true, report = false} = {}) {
     ? `<div class="acts">${partialReportButton(s)}
          <button class="btn sm" type="button" data-ci="${s.id}|missed">沒做</button></div>`
     : done ? `<div class="acts"><button class="btn sm" type="button" data-ci="${s.id}|done">補充紀錄</button></div>` : "";
-  return `<li class="sess ${tone(s.goal_id)} ${done || part ? "done" : ""} ${report ? "today-session" : ""}">
+  return `<li data-session="${s.id}" class="sess ${tone(s.goal_id)} ${done || part ? "done" : ""} ${report ? "today-session" : ""}">
     ${report ? `<div class="session-main">${main}</div>${actions}` : main}</li>`;
 }
 function eventRow(e, day, {tools = false} = {}) {
   const k = e.kind === "class" ? "k-class" : e.kind === "exam" ? "k-exam" : "k-event";
   const pending = (S.pending_reschedules || []).includes(e.id);
   const movable = tools && e.kind === "event" && (pending || (e.date >= S.today && (e.participants || []).length));
-  return `<li class="evt ${k}"><span class="tm">${e.start}–${e.end}</span>
+  return `<li class="evt ${k}"><span class="tm">${e.all_day ? "全天" : `${e.start}–${e.end}`}</span>
     <span class="tx">${esc(e.title)} <span class="chip k">${S.kinds[e.kind]}</span>${e.place ? `<small> · ${esc(e.place)}</small>` : ""}
     ${(e.participants || []).length ? `<small> · 👥 ${esc(e.participants.join("、"))}</small>` : ""}</span>
     ${tools ? `<span class="acts">${movable ? `<button class="btn sm purple" type="button" data-co="${e.id}">${pending ? "查看改期單" : "改期協調"}</button>` : ""}
@@ -1140,7 +1209,7 @@ function renderToday() {
         <button class="btn sm" type="button" data-makeup="${s.id}">沒做，補排</button>
         <button class="btn sm" type="button" data-skip="${s.id}">不補了</button></div>`}</div>`).join("")}` : "";
 
-  const todo = T.sessions, evs = T.events;
+  const todo = T.sessions.map(calendarSession).filter(Boolean), evs = T.events;
   const open = todo.filter(s => s.status === "planned");
   const left = open.reduce((a, s) => a + hrs(s), 0);
   $("#hello").innerHTML = `${todo.length && !open.length ? BLOOM() : todo.length ? BUD() : EMPTY()}
@@ -1154,18 +1223,20 @@ function renderToday() {
   for (const i of S.checks) {
     if (i.category === "conflict" && i.policy) {
       const p = i.policy, keep = eventOf(p.keep), move = eventOf(p.move);
-      const button = (event, variant = "") => `<button class="btn sm ${variant}" type="button" data-co="${event.id}">幫「${esc(event.title)}」找新時間</button>`;
+      const edit = event => `<button class="btn sm" type="button" data-conflict-edit="${event.id}|${i.date}">修改「${esc(event.title)}」日期／時間</button>`;
+      const calendar = `<button class="btn sm" type="button" data-calendar-date="${i.date}">查看 ${md(i.date)} 行事曆</button>`;
+      const button = (event, variant = "") => `${edit(event)}${event.kind === "event" && !weeklyEvent(event) && !event.all_day ? `<button class="btn sm ${variant}" type="button" data-co="${event.id}">幫「${esc(event.title)}」找新時間</button>` : ""}`;
       if (p.needs_user || !move || !keep) {
-        const choices = (i.event_ids || []).map(eventOf).filter(event => event?.kind === "event");
+        const choices = (i.event_ids || [p.keep, p.move]).map(eventOf).filter(Boolean);
         conflicts.push(`<div class="rv"><b>需要你決定怎麼處理</b><p>${esc(i.message)}</p>
-          ${choices.length ? `<div class="acts">${choices.map(event => button(event)).join("")}</div>` : ""}</div>`);
+          <div class="acts">${choices.map(event => button(event)).join("")}${calendar}</div></div>`);
         continue;
       }
       const waiting = (S.pending_reschedules || []).includes(move.id);
       conflicts.push(`<div class="rv"><b>${mdw(i.date)} · ${esc(keep.title)}與${esc(move.title)}撞期</b>
         <div>保留「${esc(keep.title)}」${keep.start}–${keep.end}<br>建議改「${esc(move.title)}」${move.start}–${move.end}</div>
         <small>${esc(p.reason || "")}</small>
-        <div class="acts">${waiting ? `<button class="btn sm pink" type="button" data-co="${move.id}">查看「${esc(move.title)}」改期單</button>` : button(move, "pink")}</div></div>`);
+        <div class="acts">${waiting ? `${edit(move)}<button class="btn sm pink" type="button" data-co="${move.id}">查看「${esc(move.title)}」改期單</button>` : button(move, "pink")}${calendar}</div></div>`);
     } else if (i.category === "goal" && i.level === "error") {
       notes.push(`<div class="alert"><h3>⏳ 時間不太夠</h3><p>${esc(i.message)}</p>
         <div class="acts"><a class="btn sm" href="#settings">調整讀書時間</a><button class="btn sm pink" data-editgoal="${i.ref}">調整目標</button></div></div>`);
@@ -1244,7 +1315,7 @@ function sessionReportForm(s, d) {
       <input class="inp" maxlength="200" data-cinote="${s.id}" value="${esc(d.note || "")}"
         ${d.status === "partial" ? 'placeholder="例如：讀到第 20 頁"' : ""}></label>
     ${d.status !== "missed" && s.stage ? `<label class="check"><input type="checkbox" data-cistage="${s.id}" ${d.stage_done ? "checked" : ""}>「${esc(s.stage)}」整個階段也完成了</label>` : ""}
-    <div class="acts"><button class="btn sm pink" type="submit">${d.status === "done" ? "儲存紀錄" : "儲存並補排"}</button><button class="btn sm" type="button" data-cicancel="${s.id}">取消</button></div></form>`;
+    <div class="acts"><button class="btn sm pink" type="submit">${d.status === "done" ? "儲存紀錄" : "預覽補排"}</button><button class="btn sm" type="button" data-cicancel="${s.id}">取消</button></div></form>`;
 }
 
 /* 目標頁 */
@@ -1280,6 +1351,150 @@ function renderGoals() {
   const finished = S.goals.filter(g => g.done);
   $("#goalList").innerHTML = (active.length ? active.map(card).join("") : `<div class="empty">${EMPTY()}還沒有目標。想考多益、交報告、每週運動？按「＋ 新目標」。</div>`)
     + (finished.length ? `<details class="donegroup"><summary>✿ 已完成 ${finished.length} 個目標（點開看）</summary><div class="list">${finished.map(card).join("")}</div></details>` : "");
+}
+
+/* 同一天同一目標有兩段以上，先詢問是否把尚未做的多餘時段補到其他日期。 */
+function queueRepeatedCheck() {
+  clearTimeout(repeatCheckTimer);
+  repeatCheckTimer = setTimeout(promptRepeatedGoal, 250);
+}
+async function promptRepeatedGoal() {
+  if (!S || busy || MAKEUP || repeatPromptActive || Object.keys(ciDraft).length || $("#appMain").hidden || document.querySelector("dialog[open]")) return;
+  const day = page === "today" ? S.today : page === "cal" ? selected : null;
+  if (!day) return;
+  const signature = g => JSON.stringify([g.date, g.goal_id, ...S.sessions.filter(s => s.goal_id === g.goal_id && s.date === g.date
+    && ["planned", "done", "partial"].includes(s.status)).map(s => [s.id, s.start, s.end, s.status]).sort()]);
+  const group = (S.repeated_sessions || []).find(g => g.date === day && !seenRepeated.has(signature(g)));
+  if (!group) return;
+  const key = signature(group);
+  seenRepeated.add(key);
+  seenRepeated = new Set([...seenRepeated].slice(-80));
+  try { localStorage.setItem("seenRepeatedGoals", JSON.stringify([...seenRepeated])); } catch (e) {}
+  repeatPromptActive = true;
+  try {
+    const accepted = await confirmBox(`「${group.goal}」同一天排了 ${group.count} 段，要補排嗎？`,
+      `${mdw(group.date)} 有相同目標的多段安排，階段不同也算。將其中 ${group.session_ids.length} 段尚未完成的安排移到其他日期；會先預覽，確認後才儲存。`,
+      "預覽補排", "先保留");
+    if (accepted) await openMakeup("move_sessions", {session_ids: group.session_ids});
+  } finally { repeatPromptActive = false; }
+}
+
+/* 補排先預覽，確認後才寫入；取消會保留原本的回報草稿。 */
+function jumpToDay(day) {
+  anchor = selected = day;
+  location.hash = "cal";
+  show("cal"); renderCal(false);
+}
+function makeupSlots() {
+  return MAKEUP.preview.placements.map(p => ({source_id: p.source_id, date: p.to.date, start: p.to.start}));
+}
+function drawMakeup() {
+  const card = $("#makeupCard"), m = MAKEUP;
+  card.hidden = !m;
+  $("#calTitle").textContent = m ? "確認補排時間" : "行事曆";
+  $("#calIntro").hidden = !!m;
+  $("#calActions").hidden = !!m;
+  if (!m) { card.innerHTML = ""; return; }
+  card.innerHTML = `${m.preview.placements.length ? `<details><summary>自己選日期與時間</summary>
+    ${m.preview.placements.map((p, i) => `<div class="makeup-edit"><b>${esc(p.goal)}${p.from.stage ? `｜${esc(p.from.stage)}` : ""}</b>
+      <small>補排 ${p.minutes} 分鐘</small><div class="row2">
+        <label class="field">補排日期<input class="inp" type="date" data-mkdate="${i}" min="${m.preview.min_date}" max="${m.preview.max_date}" value="${p.to.date}" required></label>
+        <label class="field">開始時間<input class="inp" type="time" data-mktime="${i}" value="${p.to.start}" required></label>
+      </div></div>`).join("")}</details>` : `<small>這次回報不需要新增補排時段。</small>`}
+    <p class="makeup-error" id="makeupError" role="status" aria-live="polite"></p>
+    <div class="acts"><button class="btn" type="button" data-mkcancel>取消</button>
+      <button class="btn" type="button" data-mkpreview hidden>重新預覽所選時間</button>
+      <button class="btn pink" type="button" data-mkconfirm>確認並儲存</button></div>`;
+}
+async function openMakeup(action, args) {
+  if (busy || (MAKEUP && !await confirmBox("改看另一筆補排？", "目前的預覽尚未儲存。"))) return;
+  busy = true;
+  const returnPage = page;
+  try {
+    const r = await post("/api/tool", {name: "preview_makeup", args: {action, args}});
+    if (!r.ok) throw new Error(cleanErr(r.result));
+    applyState(r);
+    MAKEUP = {action, args, returnPage, preview: JSON.parse(r.result), dirty: false};
+    if ($("#repDlg").open) $("#repDlg").close();
+    drawMakeup();
+    view = "month";
+    jumpToDay(MAKEUP.preview.placements[0]?.to.date || S.today);
+    $("#calH").focus({preventScroll: true});
+    $("#calendarCard").scrollIntoView({block: "start", behavior: "auto"});
+    await animateMakeup();
+  } catch (e) { toast(e.message || "無法預覽補排，請稍後再試。", true); }
+  finally { busy = false; }
+}
+async function animateMakeup() {
+  const p = MAKEUP?.preview.placements[0];
+  if (!p || motionReduced()) return;
+  const grid = view === "month" ? "#month" : "#week";
+  const dest = $(`${grid} [data-day="${p.to.date}"]`);
+  const origin = $(`${grid} [data-day="${p.from.date}"]`) || $("#calLabel");
+  if (!dest) return;
+  const a = origin.getBoundingClientRect(), b = dest.getBoundingClientRect();
+  const seed = document.createElement("div");
+  seed.className = "makeup-traveller"; seed.textContent = "🌱 補排"; seed.setAttribute("aria-hidden", "true");
+  seed.style.left = `${a.left + a.width / 2 - 40}px`; seed.style.top = `${a.top + a.height / 2 - 16}px`;
+  document.body.append(seed);
+  const flight = seed.animate([{transform: "translate(0,0)", opacity: .4},
+    {transform: `translate(${(b.left-a.left)/2}px,-28px)`, opacity: 1, offset: .5},
+    {transform: `translate(${b.left-a.left}px,${b.top-a.top}px)`, opacity: 0}], {duration: 1100, easing: "ease-in-out"});
+  try { await flight.finished; } catch (e) {} finally { seed.remove(); }
+  dest.classList.add("makeup-arrived");
+}
+function dirtyMakeup() {
+  if (!MAKEUP) return;
+  MAKEUP.dirty = true;
+  $("[data-mkconfirm]").disabled = true;
+  $("[data-mkpreview]").hidden = false;
+  $("#makeupError").textContent = "時間已修改，請重新預覽並檢查後再確認。";
+}
+async function refreshMakeup() {
+  if (busy || !MAKEUP) return;
+  const slots = MAKEUP.preview.placements.map((p, i) => ({source_id: p.source_id,
+    date: $(`[data-mkdate="${i}"]`).value, start: $(`[data-mktime="${i}"]`).value}));
+  if (!Array.from($("#makeupCard").querySelectorAll("input")).every(i => i.reportValidity())) return;
+  busy = true;
+  try {
+    const r = await post("/api/tool", {name: "preview_makeup", args: {action: MAKEUP.action, args: MAKEUP.args, slots}});
+    if (!r.ok) throw new Error(cleanErr(r.result));
+    applyState(r); MAKEUP.preview = JSON.parse(r.result); MAKEUP.dirty = false;
+    drawMakeup(); jumpToDay(slots[0]?.date || S.today); await animateMakeup();
+  } catch (e) { $("#makeupError").textContent = e.message || "無法檢查這個時段，請重試。"; }
+  finally { busy = false; }
+}
+async function confirmMakeup() {
+  if (busy || !MAKEUP || MAKEUP.dirty) return;
+  busy = true;
+  $("[data-mkconfirm]").disabled = true;
+  const m = MAKEUP;
+  try {
+    const r = await post("/api/tool", {name: "confirm_makeup", args: {action: m.action, args: m.args,
+      revision: m.preview.revision, slots: makeupSlots()}});
+    if (!r.ok) throw new Error(cleanErr(r.result));
+    const result = JSON.parse(r.result);
+    applyState(r);
+    if (m.args.session_id) delete ciDraft[m.args.session_id];
+    MAKEUP = null; drawMakeup(); render();
+    const first = result.placements[0];
+    jumpToDay(first?.to.date || S.today);
+    markChangesSeen(S.changes?.seq);
+    $("#detail").scrollIntoView({block: "nearest", behavior: motionReduced() ? "auto" : "smooth"});
+    for (const p of result.placements) $(`[data-session="${p.to.id}"]`)?.classList.add("makeup-arrived");
+    toast(first ? `已確認補排：${mdw(first.to.date)} ${first.to.start}–${first.to.end}${result.placements.length > 1 ? `等 ${result.placements.length} 段` : ""}` : "已儲存回報，這次不需補排 ✿");
+  } catch (e) {
+    if (MAKEUP) {
+      MAKEUP.dirty = true; $("[data-mkpreview]").hidden = false;
+      $("#makeupError").textContent = e.message || "儲存失敗，請重新預覽再確認。";
+    }
+  } finally { busy = false; }
+}
+function cancelMakeup() {
+  if (busy || !MAKEUP) return;
+  const returnPage = MAKEUP.returnPage;
+  MAKEUP = null; drawMakeup(); render(); location.hash = returnPage || "today"; show(returnPage || "today");
+  toast("已取消預覽，尚未儲存回報或補排。");
 }
 
 /* 行事曆：週／月 */
@@ -1321,11 +1536,15 @@ function renderCal(bounce = true) {
         + ss.filter(s => s.status !== "done").map(s => `<i class="dotk ${tone(s.goal_id)}"></i>`).join("")
         + evs.map(e => `<i class="dotk ${e.kind === "exam" ? "sq" : ""}" style="--kd:${e.kind === "exam" ? "var(--lilac-d)" : "var(--rose-d)"}"></i>`).join("")
         + (duesOn(day).length ? `<i class="flag"></i>` : "");
-      html += `<button type="button" class="mc ${+day.slice(5, 7) !== month ? "out" : ""} ${day === S.today ? "today" : ""} ${day === selected ? "sel" : ""}" data-day="${day}" aria-label="${day}">
+      html += `<button type="button" class="mc ${+day.slice(5, 7) !== month ? "out" : ""} ${day === S.today ? "today" : ""} ${day === selected ? "sel" : ""} ${S.settings.blocked_dates.includes(day) ? "blocked" : ""}" data-day="${day}" aria-label="${day}">
         <span>${D(day).getDate()}</span><span class="ic">${ic}</span></button>`;
     }
     $("#month").innerHTML = html;
   }
+  document.querySelectorAll("#week [data-day], #month [data-day]").forEach(b => {
+    b.classList.toggle("makeup-day", !!MAKEUP?.preview.placements.some(p => p.to.date === b.dataset.day));
+    b.classList.toggle("makeup-origin", !!MAKEUP?.preview.placements.some(p => p.from.date === b.dataset.day));
+  });
   renderDetail(bounce);
 }
 function renderDetail(bounce = true) {
@@ -1333,29 +1552,209 @@ function renderDetail(bounce = true) {
   const isPast = day < S.today, isToday = day === S.today;
   const rows = [
     ...evs.map(e => ({t: e.start, html: eventRow(e, day, {tools: true})})),
-    ...ss.map(s => ({t: s.start, html: sessRow(s, {check: isToday || (isPast && s.status === "done")})})),
+    ...ss.filter(s => !MAKEUP?.preview.placements.some(p => p.to.id === s.id)).map(s =>
+      ({t: s.start, html: sessRow(s, {check: !MAKEUP && (isToday || (isPast && s.status === "done"))})})),
   ].sort((a, b) => a.t.localeCompare(b.t)).map(x => x.html);
   const dueRows = dues.map(g => `<li class="evt" style="--kd:var(--rose-d)"><span class="tm">截止</span><span class="tx">${esc(g.title)}</span></li>`);
   const planned = ss.reduce((a, s) => a + hrs(s), 0);
+  const previewRows = MAKEUP?.preview.placements.filter(p => p.to.date === day).map(p =>
+    `<div class="makeup-ghost" role="status"><b>待確認補排 · ${esc(p.goal)}</b><br>${p.to.start}–${p.to.end}（${p.minutes} 分鐘）<br><small>從 ${mdw(p.from.date)} 移過來，尚未儲存</small></div>`).join("") || "";
   $("#detail").innerHTML = `<div class="${bounce ? "bounce" : ""}">
     <div class="dhd">${ss.some(s => s.status === "done") ? BLOOM() : rows.length ? BUD() : EMPTY()}
       <div style="flex:1;min-width:0"><b>${mdw(day)}</b><br><small>${S.settings.blocked_dates.includes(day) ? "不能讀書的日子" : `讀書 ${fmtH(planned)} · ${evs.length} 個行程`}</small></div></div>
-    ${rows.length + dueRows.length ? `<ul class="list">${dueRows.join("")}${rows.join("")}</ul>` : `<div class="soft">這天留白，給自己一點喘息。</div>`}</div>`;
+    ${previewRows}${rows.length + dueRows.length ? `<ul class="list">${dueRows.join("")}${rows.join("")}</ul>` : !previewRows ? `<div class="soft">這天留白，給自己一點喘息。</div>` : ""}</div>`;
+  queueRepeatedCheck();
 }
 
 /* 設定 */
-function renderSettings() {
-  const f = $("#setForm"), s = S.settings;
-  if (!f.contains(document.activeElement)) {
-    f.wd_from.value = s.weekday_window[0]; f.wd_to.value = s.weekday_window[1];
-    f.we_from.value = s.weekend_window[0]; f.we_to.value = s.weekend_window[1];
-    f.weekday_hours.value = s.weekday_hours; f.weekend_hours.value = s.weekend_hours;
-    f.max_goal_hours_per_day.value = s.max_goal_hours_per_day; f.session_minutes.value = s.session_minutes;
-    f.today.value = s.today || ""; f.checkin_time.value = s.checkin_time || "21:00";
+const hm = minute => `${String(Math.floor(minute / 60)).padStart(2,"0")}:${String(minute % 60).padStart(2,"0")}`;
+const minuteOf = value => +value.slice(0,2) * 60 + +value.slice(3);
+function slotsFromWindows(windows) {
+  const selected = new Set();
+  for (let i = 0; i < 48; i++) if (windows.some(([lo, hi]) => minuteOf(lo) <= i*30 && (i+1)*30 <= minuteOf(hi))) selected.add(i);
+  return selected;
+}
+function windowsFromSlots(slots) {
+  const ranges = [];
+  for (const i of [...slots].sort((a,b) => a-b)) {
+    if (ranges.length && ranges[ranges.length-1][1] === i*30) ranges[ranges.length-1][1] = (i+1)*30;
+    else ranges.push([i*30, (i+1)*30]);
   }
-  $("#blockChips").innerHTML = s.blocked_dates.length ? s.blocked_dates.map(d =>
-    `<span class="chip lv-error">${mdw(d)} <button class="btn icon sm" type="button" data-unblock="${d}" aria-label="移除 ${d}">×</button></span>`).join("")
+  return ranges.map(([lo, hi]) => [hm(lo), hm(hi)]);
+}
+function drawAvailability(kind) {
+  const name = kind === "weekday" ? "平日" : "假日";
+  $("#" + kind + "Slots").innerHTML = `<h3>${name}可讀書的時間</h3>${[0,1].map(half => `<div class="time-half">
+    <h4>${half ? "下午（12:00–24:00）" : "上午（00:00–12:00）"}</h4><div class="time-strip">
+    <div class="time-ruler" aria-hidden="true">${Array.from({length:13}, (_, hour) => `<span style="left:${hour/12*100}%">${half*12+hour}</span>`).join("")}</div>
+    <div class="availability-grid">
+      ${Array.from({length:24}, (_, j) => half*24+j).map(i => `<button class="time-slot" type="button" data-availability="${kind}" data-slot="${i}"
+        aria-pressed="${SET_DRAFT[kind].has(i)}" aria-label="${name}${half ? "下午" : "上午"} ${hm(i*30)}–${hm((i+1)*30)}" title="${hm(i*30)}–${hm((i+1)*30)}"></button>`).join("")}
+    </div></div></div>`).join("")}<small class="availability-summary" id="${kind}Summary"></small>`;
+  drawAvailabilitySummary(kind);
+}
+function drawAvailabilitySummary(kind) {
+  $("#"+kind+"Summary").textContent = windowsFromSlots(SET_DRAFT[kind]).map(pair => pair.join("–")).join("、") || "尚未選取空檔，這類日子不排讀書。";
+}
+function paintAvailabilityRange(gesture, index) {
+  const from = gesture.last ?? index, slots = SET_DRAFT[gesture.kind];
+  // 補上兩次指標事件之間的格子，快速滑動時也不會漏選。
+  for (let i = Math.min(from,index); i <= Math.max(from,index); i++) {
+    const button = gesture.cells[i], slot = +button.dataset.slot;
+    gesture.selected ? slots.add(slot) : slots.delete(slot);
+    button.setAttribute("aria-pressed", gesture.selected);
+  }
+  gesture.last = index; SET_DIRTY = true; drawAvailabilitySummary(gesture.kind);
+}
+function availabilityIndex(grid, x) {
+  const rect = grid.getBoundingClientRect(), gap = parseFloat(getComputedStyle(grid).columnGap) || 0;
+  return Math.max(0, Math.min(23, Math.floor((x - rect.left) * 24 / (rect.width + gap))));
+}
+function endAvailabilityGesture() {
+  const gesture = availabilityGesture;
+  if (!gesture) return;
+  availabilityGesture = null; availabilityClickUntil = performance.now() + 700;
+  if (gesture.grid.hasPointerCapture(gesture.id)) gesture.grid.releasePointerCapture(gesture.id);
+}
+document.addEventListener("pointerdown", e => {
+  const grid = e.target.closest?.(".availability-grid");
+  if (!grid || busy || !SET_DRAFT || !e.isPrimary || e.button !== 0 || availabilityGesture) return;
+  const cells = [...grid.querySelectorAll("[data-availability]")], index = availabilityIndex(grid,e.clientX);
+  const kind = cells[index].dataset.availability;
+  availabilityGesture = {grid, cells, kind, id:e.pointerId, selected:!SET_DRAFT[kind].has(+cells[index].dataset.slot), last:null};
+  availabilityClickUntil = performance.now() + 700;
+  grid.setPointerCapture(e.pointerId);
+  if (e.pointerType === "mouse") cells[index].focus({preventScroll:true});
+  e.preventDefault(); paintAvailabilityRange(availabilityGesture,index);
+}, {passive:false});
+document.addEventListener("pointermove", e => {
+  const gesture = availabilityGesture;
+  if (!gesture || gesture.id !== e.pointerId) return;
+  if (e.pointerType === "mouse" && !(e.buttons & 1)) return endAvailabilityGesture();
+  e.preventDefault();
+  const rect = gesture.grid.getBoundingClientRect();
+  if (e.clientY < rect.top || e.clientY > rect.bottom) { gesture.last = null; return; }
+  paintAvailabilityRange(gesture, availabilityIndex(gesture.grid,e.clientX));
+}, {passive:false});
+for (const name of ["pointerup","pointercancel","lostpointercapture"]) document.addEventListener(name, e => {
+  if (availabilityGesture?.id === e.pointerId) endAvailabilityGesture();
+});
+document.addEventListener("contextmenu", e => { if (e.target.closest?.(".availability-grid")) e.preventDefault(); });
+window.addEventListener("blur", endAvailabilityGesture);
+const blockedDateLabel = day => day.replaceAll("-", "/");
+function syncBlockedDateText() {
+  const start = $("#blockStart").value, end = $("#blockEnd").value || start;
+  $("#blockDateText").textContent = start ? blockedDateLabel(start) + (end !== start ? ` ～ ${blockedDateLabel(end)}` : "（單日）") : "選擇日期或日期區間";
+}
+function closeBlockedDatePicker(commit = true, focusTrigger = false) {
+  if (!blockedDatePicker) return;
+  if (commit && blockedDatePicker.changed) {
+    $("#blockStart").value = blockedDatePicker.start;
+    $("#blockEnd").value = blockedDatePicker.end || blockedDatePicker.start;
+    SET_DIRTY = true; syncBlockedDateText();
+  }
+  blockedDatePicker = null; $("#blockDatePanel").hidden = true;
+  $("#blockDatePick").setAttribute("aria-expanded", "false");
+  if (focusTrigger) $("#blockDatePick").focus({preventScroll:true});
+}
+function drawBlockedDateCalendar(focusDay = null) {
+  const pick = blockedDatePicker;
+  if (!pick) return;
+  const month = pick.month, first = monday(month);
+  const focused = focusDay || (pick.start?.slice(0,7) === month.slice(0,7) ? pick.start : month);
+  $("#blockDateMonth").textContent = `${+month.slice(0,4)} 年 ${+month.slice(5,7)} 月`;
+  $("#blockDateHint").textContent = pick.waitingEnd
+    ? `已選 ${blockedDateLabel(pick.start)}，再點結束日；單日請點外面空白。`
+    : "先點起始日，再點結束日；單日點一天後，點外面空白即可。";
+  $("#blockDateDays").innerHTML = Array.from({length:42}, (_,i) => {
+    const day = add(first,i), edge = day === pick.start || day === pick.end;
+    const inRange = pick.start && pick.start <= day && day <= pick.end;
+    return `<button class="block-date-day${day.slice(0,7) !== month.slice(0,7) ? " outside" : ""}${day === S.today ? " today" : ""}${inRange ? " in-range" : ""}${edge ? " range-edge" : ""}"
+      type="button" data-blockdate="${day}" aria-label="${day}${inRange ? "，已選日期" : ""}" aria-pressed="${!!inRange}"${day === S.today ? ' aria-current="date"' : ""} tabindex="${day === focused ? 0 : -1}">${+day.slice(8)}</button>`;
+  }).join("");
+  if (focusDay) $(`[data-blockdate="${focusDay}"]`)?.focus({preventScroll:true});
+}
+function openBlockedDatePicker() {
+  if (busy) return;
+  if (blockedDatePicker) return closeBlockedDatePicker();
+  const start = $("#blockStart").value, end = $("#blockEnd").value || start;
+  blockedDatePicker = {start, end, month:(start || S.today).slice(0,7)+"-01", waitingEnd:false, changed:false};
+  $("#blockDatePanel").hidden = false; $("#blockDatePick").setAttribute("aria-expanded", "true");
+  drawBlockedDateCalendar(start || S.today);
+  $("#blockDatePanel").scrollIntoView({block:"nearest", behavior:motionReduced()?"auto":"smooth"});
+}
+function pickBlockedDate(day) {
+  const pick = blockedDatePicker;
+  if (!pick) return;
+  if (!pick.waitingEnd) {
+    pick.start = pick.end = day; pick.waitingEnd = pick.changed = true;
+    pick.month = day.slice(0,7)+"-01"; drawBlockedDateCalendar(day);
+  } else {
+    const [start,end] = [pick.start,day].sort();
+    if (diff(start,end) >= 366) return toast("每段日期區間最多一年，請重新選擇結束日。",true);
+    pick.start = start; pick.end = end; pick.changed = true; closeBlockedDatePicker(true,true);
+  }
+}
+$("#blockDatePick").onclick = openBlockedDatePicker;
+$("#blockDatePrev").onclick = () => { blockedDatePicker.month = add(blockedDatePicker.month,-1).slice(0,7)+"-01"; drawBlockedDateCalendar(); };
+$("#blockDateNext").onclick = () => { blockedDatePicker.month = add(blockedDatePicker.month,32).slice(0,7)+"-01"; drawBlockedDateCalendar(); };
+$("#blockDateDays").onclick = e => { const day = e.target.closest("[data-blockdate]")?.dataset.blockdate; if (day) pickBlockedDate(day); };
+$("#blockDateClear").onclick = () => { blockedDatePicker.start = blockedDatePicker.end = ""; blockedDatePicker.changed = true; closeBlockedDatePicker(true,true); };
+$("#blockDateToday").onclick = () => { blockedDatePicker.start = blockedDatePicker.end = S.today; blockedDatePicker.changed = true; closeBlockedDatePicker(true,true); };
+document.addEventListener("click", e => {
+  if (blockedDatePicker && !e.target.closest("#blockDatePicker")) closeBlockedDatePicker();
+}, true);
+$("#blockDatePicker").addEventListener("keydown", e => {
+  if (!blockedDatePicker) return;
+  if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeBlockedDatePicker(false,true); return; }
+  const day = e.target.dataset.blockdate;
+  const step = {ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7}[e.key];
+  if (day && step !== undefined) {
+    e.preventDefault(); const next = add(day,step); blockedDatePicker.month = next.slice(0,7)+"-01"; drawBlockedDateCalendar(next);
+  }
+});
+function clearBlockedInputs() {
+  closeBlockedDatePicker(false);
+  editingBlock = null;
+  $("#blockStart").value = $("#blockEnd").value = $("#blockTitle").value = "";
+  syncBlockedDateText(); $("#blockAdd").textContent = "加入區間";
+}
+function drawBlockedRanges() {
+  $("#blockChips").innerHTML = SET_DRAFT.blocked_ranges.length ? SET_DRAFT.blocked_ranges.map(r =>
+    `<div class="block-range-row"><span class="tx"><b>${esc(r.title || "不能讀書")}</b><small>${mdw(r.start)}${r.end !== r.start ? `～${mdw(r.end)}` : ""}</small></span>
+      <button class="btn sm" type="button" data-editblock="${esc(r.id)}">編輯</button>
+      <button class="btn icon sm" type="button" data-unblock="${esc(r.id)}" aria-label="移除 ${esc(r.title || "不能讀書")} ${r.start}～${r.end}">×</button></div>`).join("")
     : `<small>沒有，每一天都可以安排</small>`;
+}
+function renderSettings(force = false) {
+  if (SET_DIRTY && !force) return;
+  endAvailabilityGesture();
+  const f = $("#setForm"), s = S.settings;
+  SET_DRAFT = {weekday: slotsFromWindows(s.weekday_windows ?? [s.weekday_window]),
+    weekend: slotsFromWindows(s.weekend_windows ?? [s.weekend_window]),
+    blocked_ranges: (s.blocked_ranges ?? s.blocked_dates.map(d => ({id:`date-${d}`, start:d, end:d, title:""}))).map(r => ({...r}))};
+  SET_DIRTY = false;
+  f.weekday_hours.value = s.weekday_hours; f.weekend_hours.value = s.weekend_hours;
+  f.max_goal_hours_per_day.value = s.max_goal_hours_per_day; f.session_minutes.value = s.session_minutes;
+  drawAvailability("weekday"); drawAvailability("weekend"); drawBlockedRanges(); clearBlockedInputs();
+}
+function addBlockedDraft() {
+  closeBlockedDatePicker();
+  const start = $("#blockStart").value, end = $("#blockEnd").value || start, title = $("#blockTitle").value.trim();
+  if (!start || end < start || diff(start,end) >= 366) { toast("請選擇開始與結束日期，每段最多一年，結束日期不可早於開始日期。",true); return false; }
+  const row = {id: editingBlock || crypto.randomUUID(), start, end, title};
+  const at = SET_DRAFT.blocked_ranges.findIndex(r => r.id === row.id);
+  if (at >= 0) SET_DRAFT.blocked_ranges[at] = row; else SET_DRAFT.blocked_ranges.push(row);
+  SET_DIRTY = true; drawBlockedRanges(); clearBlockedInputs(); return true;
+}
+function openBlockedDraft(id) {
+  const row = SET_DRAFT?.blocked_ranges.find(r => r.id === id);
+  if (!row) return;
+  location.hash = "settings"; show("settings");
+  SET_DIRTY = true;
+  editingBlock = id; $("#blockStart").value = row.start; $("#blockEnd").value = row.end;
+  syncBlockedDateText(); $("#blockTitle").value = row.title; $("#blockAdd").textContent = "更新區間";
+  $("#blockedEditor").scrollIntoView({block:"center", behavior:motionReduced()?"auto":"smooth"});
 }
 function renderDemo() {
   $("#demoTxt").textContent = S.demo
@@ -1479,10 +1878,12 @@ function drawStages() {
 let editingEvent = null;
 function openEvent(id = null) {
   const f = $("#eventForm"), e = id ? eventOf(id) : null;
+  if (e?.block_range_id) return openBlockedDraft(e.block_range_id);
   editingEvent = id;
   f.reset();
   $("#eventH").innerHTML = `<span class="orn">${ORN()}</span>${e ? "編輯行程" : "新增行程"}`;
   f.querySelectorAll("[name=kind]").forEach(r => r.checked = r.value === (e?.kind || "event"));
+  f.repeat.value = e && weeklyEvent(e) ? "weekly" : "none";
   f.date.value = e?.date || selected || S.today;
   if (e) {
     f.title.value = e.title; f.start.value = e.start; f.end.value = e.end; f.place.value = e.place || "";
@@ -1498,10 +1899,13 @@ function openEvent(id = null) {
 }
 function syncEventKind() {
   const f = $("#eventForm"), k = f.querySelector("[name=kind]:checked").value;
-  f.querySelector("[data-once]").hidden = k === "class";
-  f.querySelector("[data-weekly]").hidden = k !== "class";
+  const weekly = k === "class" || f.repeat.value === "weekly";
+  f.querySelector("[data-once]").hidden = weekly;
+  f.querySelector("[data-weekly]").hidden = !weekly;
+  f.querySelector("[data-repeat-field]").hidden = k === "class";
+  f.repeat.disabled = k === "class";
   f.querySelectorAll("[data-event]").forEach(el => el.hidden = k !== "event");
-  f.date.required = k !== "class";
+  f.date.required = !weekly;
 }
 
 /* ---------- 截圖匯入（Importer agent） ---------- */
@@ -1564,17 +1968,10 @@ function drawImport() {
 const SUGS = ["今天要做什麼？", "我 3/1 要考多益，想考到 750", "每週想運動 3 小時", "這週進度怎麼樣？",
   "讀書會和社團成果展撞期了，誰該讓？", "幫我替讀書會找新時間",
   "記住：資料庫作業我跟阿哲一組，週六下午三點在圖書館討論，不用新增任何東西", "我是跟誰一組？在哪裡討論？"];
-const STATUS_MARK = {COMPLETED: "✓", PENDING: "待確認", BLOCKED: "已阻擋", FAILED: "✕", INVALID: "✕", REJECTED: "✕"};
-function traceChip(t) {
-  const cls = t.status === "PENDING" ? "wait" : t.ok ? "" : "bad";
-  const mark = STATUS_MARK[t.status] || (t.ok ? "✓" : "✕");
-  return `<span class="chip ${cls}" title="${esc(t.result)}">${esc(t.agent || "Planner")}・${esc(t.tool)}${t.tool.startsWith("意圖") ? "" : " " + mark}</span>`;
-}
-function addMsg(who, html, trace) {
+function addMsg(who, html) {
   const el = document.createElement("div");
   el.className = `msg ${who} bounce`;
-  el.innerHTML = `${who === "bot" ? `<span class="av">${AVATAR()}</span>` : ""}<div class="bubble">${html}${trace?.length ?
-    `<div class="trace">${trace.map(traceChip).join("")}</div>` : ""}</div>`;
+  el.innerHTML = `${who === "bot" ? `<span class="av">${AVATAR()}</span>` : ""}<div class="bubble">${html}</div>`;
   $("#chat").appendChild(el);
   $("#chat").scrollTop = $("#chat").scrollHeight;
   return el;
@@ -1588,7 +1985,7 @@ async function ask(text) {
   try {
     const r = await post("/api/chat", {message: text});
     wait.remove();
-    addMsg("bot", md2html(r.reply), r.trace);
+    addMsg("bot", md2html(r.reply));
     (r.pending || []).forEach(p => addMsg("bot", pendingHTML(p)));
     if (r.coordination?.ok) addMsg("bot", coordHTML(r.coordination));
     if (r.state) { applyState(r); render(); }
@@ -1606,7 +2003,7 @@ function pendingHTML(p) {
   const moved = (a.moves || []).length ? `；會挪動 ${a.moves.length} 段讀書時間：` : a.sessions_added ? `；會排 ${a.sessions_added} 段讀書時間` : "";
   return `<div class="pend" id="pend-${p.id}"><b>待你確認的修改</b>
     <div>${esc(p.summary)}</div>
-    <small>Auditor 試算：${V[a.verdict] || "—"}${fixed ? `，會解決 ${fixed} 個問題` : ""}${moved}</small>
+    <small>影響預覽：${V[a.verdict] || "—"}${fixed ? `，會解決 ${fixed} 個問題` : ""}${moved}</small>
     ${mv ? `<ul>${mv}</ul>` : ""}${list ? `<ul>${list}</ul>` : ""}
     <div class="acts"><button class="btn sm" type="button" data-reject="${p.id}">取消</button><button class="btn sm pink" type="button" data-approve="${p.id}">確認執行</button></div></div>`;
 }
@@ -1618,7 +2015,7 @@ async function decide(id, approve) {
     const seq0 = S.changes?.seq || 0;
     applyState(r); render(); loadAudit();
     if (r.ok && approve && S.changes?.seq > seq0 && (S.changes.moves.length || S.changes.removed.length)) showChanges(S.changes);
-    box.querySelector(".acts").outerHTML = `<small>${r.ok ? (approve ? "✓ 已執行，Auditor 驗證通過：" : "已取消：") : "✕ "}${esc(cleanErr(r.result))}</small>`;
+    box.querySelector(".acts").outerHTML = `<small>${r.ok ? (approve ? "✓ 已更新：" : "已取消：") : "✕ "}${esc(cleanErr(r.result))}</small>`;
   } catch (e) { toast("連線失敗", true); box.querySelectorAll("button").forEach(b => b.disabled = false); }
 }
 
@@ -1857,10 +2254,28 @@ document.addEventListener("click", async e => {
   const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-didit],[data-skip],[data-opt],[data-makeupgoal],[data-restage]," +
     "[data-editgoal],[data-delgoal],[data-newgoal],[data-newevent],[data-editevent],[data-delevent],[data-import],[data-rmstage],[data-unblock],[data-sug]," +
     "[data-co],[data-approve],[data-reject],[data-copy-line],[data-share-line],[data-addname],[data-unnote],[data-useslot],[data-saveanyway],[data-thenmove]," +
-    "[data-ci],[data-cimin],[data-cicancel],[data-chgshow],[data-chgok],[data-report],[data-repkind],[data-gsrm]");
+    "[data-ci],[data-cimin],[data-cicancel],[data-chgshow],[data-chgok],[data-report],[data-repkind],[data-gsrm]," +
+    "[data-conflict-edit],[data-calendar-date],[data-mkconfirm],[data-mkcancel],[data-mkpreview],[data-availability],[data-editblock]");
   if (!b) return;
   const d = b.dataset;
   if (d.close !== undefined) b.closest("dialog").close();
+  else if (d.availability) {
+    // 指標按下時已經處理；保留鍵盤與輔助工具產生的 click。
+    if (e.detail && performance.now() < availabilityClickUntil) return;
+    if (busy || !SET_DRAFT) return;
+    const slots = SET_DRAFT[d.availability], slot = +d.slot;
+    slots.has(slot) ? slots.delete(slot) : slots.add(slot);
+    b.setAttribute("aria-pressed", slots.has(slot)); SET_DIRTY = true; drawAvailabilitySummary(d.availability);
+  }
+  else if (d.editblock) openBlockedDraft(d.editblock);
+  else if (d.mkconfirm !== undefined) await confirmMakeup();
+  else if (d.mkcancel !== undefined) cancelMakeup();
+  else if (d.mkpreview !== undefined) await refreshMakeup();
+  else if (d.calendarDate) jumpToDay(d.calendarDate);
+  else if (d.conflictEdit) {
+    const [id, day] = d.conflictEdit.split("|");
+    jumpToDay(day); openEvent(id);
+  }
   else if (d.ci) {
     const [id, status] = d.ci.split("|");
     const s = [...S.today_view.sessions, ...S.today_view.missed].find(item => item.id === id);
@@ -1883,16 +2298,17 @@ document.addEventListener("click", async e => {
   else if (d.gsrm !== undefined) { gsRows.splice(+d.gsrm, 1); gsDirty = true; drawGoalStages(); }
   else if (d.day) { selected = d.day; renderCal(false); renderDetail(true); }
   else if (d.view) { view = d.view; anchor = selected || S.today; renderCal(true); }
-  else if (d.makeup) tool("reschedule_missed", d.makeup === "all" ? {} : {session_id: d.makeup}, "已補到最近的空檔 ✿");
+  else if (d.makeup) await openMakeup("reschedule_missed", d.makeup === "all" ? {} : {session_id: d.makeup});
   else if (d.didit) tool("mark_session", {session_id: d.didit, status: "done"}, "記上了，花開了 ✿");
   else if (d.skip) tool("mark_session", {session_id: d.skip, status: "skipped"}, "好，這段就不補了");
   else if (d.opt) {
     const o = JSON.parse(d.opt);
+    if (o.tool === "reschedule_missed") return openMakeup(o.tool, o.args);
     if (await confirmBox(`${o.label}？`) && await tool(o.tool, o.args, "已調整目標", {changesDialog: false})) {
       if ($("#repDlg").open) openReport(REP.kind, REP.day);
     }
   }
-  else if (d.makeupgoal) tool("reschedule_missed", {goal_id: d.makeupgoal}, "已補到最近的空檔 ✿");
+  else if (d.makeupgoal) await openMakeup("reschedule_missed", {goal_id: d.makeupgoal});
   else if (d.restage) openStages(goalOf(d.restage), d.restage);
   else if (d.editgoal) openGoal(d.editgoal);
   else if (d.delgoal) { const g = goalOf(d.delgoal); if (await confirmBox(`刪除「${g.title}」？`, "它排好的讀書時段也會一起刪掉。", "刪除")) tool("delete_goal", {goal_id: g.id}, `已刪除「${g.title}」`); }
@@ -1905,7 +2321,10 @@ document.addEventListener("click", async e => {
   }
   else if (d.import !== undefined) openImport();
   else if (d.rmstage !== undefined) { stageDraft.rows.splice(+d.rmstage, 1); stageDraft.rows.forEach(r => { delete r.start; delete r.end; }); drawStages(); }
-  else if (d.unblock) tool("update_settings", {blocked_dates: S.settings.blocked_dates.filter(x => x !== d.unblock)}, "已移除，重新排程完成");
+  else if (d.unblock) {
+    SET_DRAFT.blocked_ranges = SET_DRAFT.blocked_ranges.filter(r => r.id !== d.unblock);
+    SET_DIRTY = true; if (editingBlock === d.unblock) clearBlockedInputs(); drawBlockedRanges();
+  }
   else if (d.sug) ask(d.sug);
   else if (d.co) openCoordinate(d.co);
   else if (d.approve) decide(d.approve, true);
@@ -1948,6 +2367,8 @@ document.addEventListener("click", async e => {
 /* 打目標名稱時自動猜種類（使用者自己點過就不再改） */
 let kindTouched = false;
 document.addEventListener("input", e => {
+  if (e.target.closest("#setForm")) SET_DIRTY = true;
+  if (e.target.matches("[data-mkdate],[data-mktime]")) dirtyMakeup();
   const t = e.target, f = t.closest("#goalForm");
   if (!f) return;
   if (t.name === "kind") kindTouched = true;
@@ -1959,6 +2380,8 @@ document.addEventListener("input", e => {
 });
 document.addEventListener("change", async e => {
   const t = e.target;
+  if (t.closest("#setForm")) SET_DIRTY = true;
+  if (t.matches("[data-mkdate],[data-mktime]")) dirtyMakeup();
   if (t.dataset.mark) {
     const ok = await tool("mark_session", {session_id: t.dataset.mark, status: t.checked ? "done" : "planned"},
       t.checked ? "已完成 ✿" : "已改回還沒做", {changesDialog: false});
@@ -1983,7 +2406,7 @@ document.addEventListener("change", async e => {
   }
   if (t.name === "type" && t.closest("#goalForm")) syncGoalType();
   if (t.closest("#goalForm") && ["kind", "scope", "familiarity", "title"].includes(t.name)) goalEstimate();
-  if (t.name === "kind" && t.closest("#eventForm")) syncEventKind();
+  if (["kind", "repeat"].includes(t.name) && t.closest("#eventForm")) syncEventKind();
   if (t.id === "importFile" && t.files[0]) runImport(t.files[0]);
 });
 
@@ -2028,6 +2451,10 @@ document.addEventListener("submit", async e => {
   const args = {session_id: id, status: d.status, note: d.note || ""};
   if (d.status === "partial") args.minutes = d.minutes;
   if (d.stage_done) args.stage_done = true;
+  if (d.status !== "done") {
+    await openMakeup("report_session", args);
+    return;
+  }
   const msg = {done: "記上了，花開了 ✿", partial: "已記下完成的進度", missed: "已記下這段沒做"}[d.status];
   delete ciDraft[id];
   if (!await tool("report_session", args, msg, {changesDialog: d.status !== "done"})) { ciDraft[id] = d; renderToday(); }
@@ -2087,12 +2514,6 @@ $("#repAi").onclick = async () => {
 };
 
 /* ---------- 晚上提醒（頁面開著時，用瀏覽器通知） ---------- */
-function syncNotifyBtn() {
-  const ok = "Notification" in window;
-  $("#notifyBtn").disabled = !ok;
-  $("#notifyBtn").textContent = !ok ? "這個瀏覽器不支援" : Notification.permission === "granted" ? "✓ 已開啟" : Notification.permission === "denied" ? "已被瀏覽器封鎖" : "開啟通知";
-}
-$("#notifyBtn").onclick = async () => { if ("Notification" in window) { await Notification.requestPermission(); syncNotifyBtn(); } };
 setInterval(() => {
   if (!S) return;
   const key = `notified-${S.today}`, open = S.today_view.sessions.filter(s => s.status === "planned").length;
@@ -2128,7 +2549,8 @@ $("#stageApply").onclick = async () => {
 function eventFormValues(f) {
   const kind = f.querySelector("[name=kind]:checked").value;
   const args = {title: f.title.value.trim(), kind, start: f.start.value, end: f.end.value, place: f.place.value};
-  if (kind === "class") args.weekday = +f.weekday.value; else args.date = f.date.value;
+  if (kind !== "class") args.repeat = f.repeat.value;
+  if (kind === "class" || f.repeat.value === "weekly") args.weekday = +f.weekday.value; else args.date = f.date.value;
   if (kind === "event") Object.assign(args, {priority: f.priority.value, participants: picked("#eventPeople")});
   return args;
 }
@@ -2205,18 +2627,17 @@ $("#thisW").onclick = () => { anchor = S.today; selected = S.today; renderCal(tr
 
 $("#setForm").addEventListener("submit", async e => {
   e.preventDefault();
-  const f = e.target, prev = S.today;
-  const ok = await tool("update_settings", {weekday_window: [f.wd_from.value, f.wd_to.value], weekend_window: [f.we_from.value, f.we_to.value],
+  if (busy) return;
+  closeBlockedDatePicker();
+  if (($("#blockStart").value || $("#blockEnd").value || $("#blockTitle").value) && !addBlockedDraft()) return;
+  const f = e.target;
+  const ok = await tool("update_settings", {weekday_windows: windowsFromSlots(SET_DRAFT.weekday), weekend_windows: windowsFromSlots(SET_DRAFT.weekend),
     weekday_hours: +f.weekday_hours.value, weekend_hours: +f.weekend_hours.value, max_goal_hours_per_day: +f.max_goal_hours_per_day.value,
-    session_minutes: +f.session_minutes.value, today: f.today.value, checkin_time: f.checkin_time.value}, "條件已更新，重新排程完成");
-  if (ok && S.today !== prev) { anchor = selected = S.today; renderCal(true); }
+    session_minutes: +f.session_minutes.value, blocked_ranges: SET_DRAFT.blocked_ranges}, "已儲存可讀書時間與不能讀書的日期，重新排程完成");
+  if (ok) { SET_DIRTY = false; renderSettings(true); }
 });
-$("#realToday").onclick = async () => { if (await tool("update_settings", {today: ""}, "已回到真實的今天")) { anchor = selected = S.today; renderCal(true); } };
-$("#blockAdd").onclick = () => {
-  const v = $("#blockIn").value;
-  if (!v) return toast("請先選一個日期", true);
-  tool("update_settings", {blocked_dates: [...S.settings.blocked_dates, v]}, `${md(v)} 設為不能讀書，已重新排程`);
-};
+$("#blockAdd").onclick = addBlockedDraft;
+$("#setCancel").onclick = () => { if (busy) return; renderSettings(true); toast("已取消尚未儲存的設定"); };
 $("#auditRefresh").onclick = loadAudit;
 $("#demoBtn").onclick = async () => {
   const toDemo = !S.demo;
@@ -2225,6 +2646,7 @@ $("#demoBtn").onclick = async () => {
     toDemo ? "已換成展示範例" : "已換回你的資料", {changesDialog: false})) {
     // 兩份資料的排程變動編號各自累計，從切換後的狀態開始看新變動。
     markChangesSeen(S.changes?.seq, {reset: true});
+    SET_DIRTY = false; renderSettings(true);
     anchor = selected = S.today; location.hash = "today";
   }
 };
@@ -2252,13 +2674,16 @@ async function startApp() {
   message.textContent = "正在讀取你的行事曆和目標。";
   retry.hidden = true;
   try {
+    if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
+      history.replaceState(null, "", "#today");
+    }
     show(location.hash.slice(1));
     await load();
     $("#startup").hidden = true;
     $("#appMain").hidden = $("#appNav").hidden = $("#chatBtn").hidden = false;
-  } catch {
+  } catch (e) {
     title.textContent = "暫時無法讀取資料";
-    message.textContent = "請確認 Bloomly 本機服務正在執行，然後重試。";
+    message.textContent = e.message?.includes("重新啟動") ? e.message : "請確認 Bloomly 本機服務正在執行，然後重試。";
     retry.hidden = false;
   }
 }

@@ -202,7 +202,7 @@ class McpSurfaceTest(unittest.TestCase):
             prompts = {p.name for p in await planner_server_mcp.mcp.list_prompts()}
             return tools, resources, templates, prompts
         tools, resources, templates, prompts = asyncio.run(run())
-        self.assertEqual(len(tools), 36)
+        self.assertEqual(len(tools), 38)
         self.assertNotIn("switch_dataset", agents.AGENT_SCOPES["Planner"])  # LLM 不能切換資料
         self.assertTrue(agents.WRITE_TOOLS <= tools)
         self.assertTrue({"get_today", "list_goals", "weekly_review", "validate_events", "propose_stages",
@@ -270,6 +270,131 @@ class McpSurfaceTest(unittest.TestCase):
         all_tools = asyncio.run(run()) | known
         for agent, scope in agents.AGENT_SCOPES.items():
             self.assertTrue(scope <= all_tools, f"{agent} 範圍裡有不存在的工具：{scope - all_tools}")
+
+    def test_remembered_schedule_updates_calendar_without_llm_and_is_idempotent(self):
+        from mcp import Client
+        from starlette.testclient import TestClient
+        from test_planner import blank
+        data = blank()
+
+        @asynccontextmanager
+        async def test_lifespan(app):
+            async with Client(planner_server_mcp.mcp) as planner:
+                h = planner_web.PlannerHost({"planner": planner}, None, [])
+                h.audit.path = Path(TMP) / "memory-audit.jsonl"
+                app.state.host = h
+                await h.discover()
+                yield
+
+        with (mock.patch.object(planner_server_mcp, "DATA_PATH", Path(TMP) / "memory.json"),
+              mock.patch.object(planner_server_mcp, "db", data),
+              mock.patch.object(planner_web.app.router, "lifespan_context", test_lifespan),
+              TestClient(planner_web.app, base_url="http://127.0.0.1:8000") as client):
+            response = client.post("/api/chat", json={"message": "幫我記得我每個禮拜三下午3~5點有讀書會"}).json()
+            self.assertIn("已同步到行事曆", response["reply"])
+            self.assertEqual(response["pending"], [])
+            self.assertEqual(len(response["state"]["notes"]), 1)
+            event = response["state"]["events"][0]
+            self.assertEqual((event["kind"], event["repeat"], event["weekday"], event["start"], event["end"]),
+                             ("event", "weekly", 2, "15:00", "17:00"))
+            duplicate = client.post("/api/chat", json={"message": "記住每周三下午3~5点有读书会"}).json()
+            self.assertEqual(len(duplicate["state"]["events"]), 1)
+            self.assertEqual(len(duplicate["state"]["notes"]), 1)
+            ok, text = client.portal.call(planner_web.app.state.host.call, "Planner", "get_calendar",
+                {"date_from": "2026-12-09", "date_to": "2026-12-16"}, "memory-calendar")
+            self.assertTrue(ok)
+            days = json.loads(text)["days"]
+            self.assertEqual([d["date"] for d in days if d["events"]], ["2026-12-09", "2026-12-16"])
+
+    def test_planner_cannot_use_note_tool_to_bypass_calendar_write_confirmation(self):
+        from types import SimpleNamespace
+        fake = mock.Mock()
+        fake.call_tool = mock.AsyncMock(return_value=SimpleNamespace(content=[], is_error=False))
+        h = planner_web.PlannerHost({"planner": fake}, None, [])
+        h.audit.path = Path(TMP) / "memory-scope-audit.jsonl"
+        h.tool_server["save_note"] = "planner"
+        asyncio.run(h.call("Planner", "save_note", {"text": "每週三下午3到5點有讀書會", "sync_calendar": True}, "scope"))
+        self.assertFalse(fake.call_tool.call_args.args[1]["sync_calendar"])
+
+    def test_makeup_preview_and_confirmation_over_http_and_mcp(self):
+        from mcp import Client
+        from starlette.testclient import TestClient
+        from test_makeup import fixture, slots
+        data = fixture()
+
+        @asynccontextmanager
+        async def test_lifespan(app):
+            async with Client(planner_server_mcp.mcp) as planner:
+                h = planner_web.PlannerHost({"planner": planner}, None, [])
+                h.audit.path = Path(TMP) / "makeup-audit.jsonl"
+                app.state.host = h
+                await h.discover()
+                yield
+
+        with (mock.patch.object(planner_server_mcp, "DATA_PATH", Path(TMP) / "makeup.json"),
+              mock.patch.object(planner_server_mcp, "db", data),
+              mock.patch.object(planner_web.app.router, "lifespan_context", test_lifespan),
+              TestClient(planner_web.app, base_url="http://127.0.0.1:8000") as client):
+            initial = client.get("/api/state").json()
+            self.assertEqual(initial["api_version"], 8)
+            args = {"session_id": "past", "status": "partial", "minutes": 45, "note": "剩下第三章"}
+            response = client.post("/api/tool", json={"name": "preview_makeup",
+                "args": {"action": "report_session", "args": args}})
+            self.assertEqual(response.status_code, 200)
+            self.assertTrue(response.json()["ok"], response.json())
+            preview = json.loads(response.json()["result"])
+            self.assertEqual(next(s for s in data["sessions"] if s["id"] == "past")["status"], "planned")
+            request = {"name": "confirm_makeup", "args": {"action": "report_session", "args": args,
+                        "revision": preview["revision"], "slots": slots(preview)}}
+            confirmed = client.post("/api/tool", json=request).json()
+            self.assertTrue(confirmed["ok"], confirmed)
+            self.assertEqual(next(s for s in confirmed["state"]["sessions"] if s["id"] == "past")["done_minutes"], 45)
+            duplicate = client.post("/api/tool", json=request).json()
+            self.assertFalse(duplicate["ok"])
+            self.assertNotIn("confirm_makeup", agents.AGENT_SCOPES["Planner"])
+
+    def test_availability_settings_over_http_and_mcp(self):
+        from mcp import Client
+        from starlette.testclient import TestClient
+        from test_planner import blank
+        data = blank()
+        store = Path(TMP) / "availability.json"
+
+        @asynccontextmanager
+        async def test_lifespan(app):
+            async with Client(planner_server_mcp.mcp) as planner:
+                h = planner_web.PlannerHost({"planner": planner}, None, [])
+                h.audit.path = Path(TMP) / "availability-audit.jsonl"
+                app.state.host = h
+                await h.discover()
+                yield
+
+        with (mock.patch.object(planner_server_mcp, "DATA_PATH", store),
+              mock.patch.object(planner_server_mcp, "db", data),
+              mock.patch.object(planner_web.app.router, "lifespan_context", test_lifespan),
+              TestClient(planner_web.app, base_url="http://127.0.0.1:8000") as client):
+            args = {"weekday_windows": [["09:00", "11:00"], ["15:00", "17:00"]],
+                    "weekend_windows": [], "blocked_ranges": [
+                        {"id": "trip", "start": "2026-12-16", "end": "2026-12-18", "title": "出遊"},
+                        {"id": "rest", "start": "2026-12-20", "end": "2026-12-21", "title": ""}]}
+            result = client.post("/api/tool", json={"name": "update_settings", "args": args}).json()
+            self.assertTrue(result["ok"], result)
+            saved = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(saved["settings"]["weekday_windows"], args["weekday_windows"])
+            self.assertEqual(saved["settings"]["weekend_windows"], [])
+            self.assertEqual(len(saved["settings"]["blocked_dates"]), 5)
+            self.assertEqual([(e["title"], e["all_day"]) for e in saved["events"]], [("出遊", True)])
+            ok, text = client.portal.call(planner_web.app.state.host.call, "Planner", "get_calendar",
+                {"date_from": "2026-12-16", "date_to": "2026-12-21"}, "availability-calendar")
+            self.assertTrue(ok)
+            days = json.loads(text)["days"]
+            self.assertEqual([d["date"] for d in days if d["events"]],
+                             ["2026-12-16", "2026-12-17", "2026-12-18"])
+            before = store.read_text(encoding="utf-8")
+            failed = client.post("/api/tool", json={"name": "update_settings", "args": {
+                "weekday_hours": 8, "blocked_ranges": [{"start": "2026-12-18", "end": "2026-12-16"}]}}).json()
+            self.assertFalse(failed["ok"])
+            self.assertEqual(store.read_text(encoding="utf-8"), before)
 
     def test_reschedule_round_trip(self):
         from mcp import Client

@@ -21,11 +21,14 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     "today": None,
     "weekday_window": ["18:00", "23:00"],   # 平日可以讀書的時間範圍
     "weekend_window": ["10:00", "22:00"],   # 週末可以讀書的時間範圍
+    "weekday_windows": None,               # 多段空檔；None 沿用舊的單段設定，[] 表示沒有空檔。
+    "weekend_windows": None,
     "weekday_hours": 3.0,                   # 平日每天最多排幾小時
     "weekend_hours": 5.0,
     "max_goal_hours_per_day": 2.0,          # 同一個目標一天最多幾小時
     "session_minutes": 90,                  # 一段讀書時段的長度
     "blocked_dates": [],
+    "blocked_ranges": None,                # 含可選行程名稱的不可讀書日期區間。
     "checkin_time": "21:00",                # 晚上幾點跳出「今天做得怎麼樣」回報
 }
 HORIZON_DAYS = 120        # 有截止日的目標最多往後排幾天
@@ -241,9 +244,15 @@ def stages_from_units(title: str, kind: str | None, units: list[str], est: dict)
 
 # ---------- 行事曆 ----------
 
+def is_weekly(e: dict) -> bool:
+    return e["kind"] == "class" or e.get("repeat") == "weekly"
+
+
 def occurs_on(e: dict, d: date) -> bool:
     iso = d.isoformat()
-    if e["kind"] == "class":
+    if e.get("all_day") and e.get("end_date"):
+        return e["date"] <= iso <= e["end_date"]
+    if is_weekly(e):
         return (e.get("weekday") == d.weekday() and (not e.get("from") or e["from"] <= iso)
                 and (not e.get("until") or iso <= e["until"]))
     return e.get("date") == iso
@@ -253,21 +262,67 @@ def events_on(events: list[dict], d: date) -> list[dict]:
     return sorted((e for e in events if occurs_on(e, d)), key=lambda e: e["start"])
 
 
+def normalize_windows(value: Any) -> list[list[str]]:
+    """驗證、排序並合併相接／重疊的空檔；結束時間可用 24:00。"""
+    if not isinstance(value, list) or len(value) > 48:
+        raise ValueError("可讀書時間需是最多 48 段的時間清單。")
+    ranges = []
+    for pair in value:
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+            raise ValueError("每段時間需有開始與結束時間。")
+        lo = minutes(check_time(pair[0]))
+        hi = 1440 if pair[1] == "24:00" else minutes(check_time(pair[1]))
+        if hi <= lo:
+            raise ValueError("結束時間需晚於開始時間，跨日請分成兩段選取。")
+        ranges.append((lo, hi))
+    merged = []
+    for lo, hi in sorted(ranges):
+        if merged and lo <= merged[-1][1]:
+            merged[-1][1] = max(hi, merged[-1][1])
+        else:
+            merged.append([lo, hi])
+    return [[hhmm(lo), hhmm(hi)] for lo, hi in merged]
+
+
+def study_windows(settings: dict, d: date) -> list[tuple[int, int]]:
+    key = "weekend" if d.weekday() >= 5 else "weekday"
+    value = settings.get(f"{key}_windows")
+    if value is None:
+        value = [settings[f"{key}_window"]]
+    return [(minutes(lo), minutes(hi)) for lo, hi in normalize_windows(value)]
+
+
 def window(settings: dict, d: date) -> tuple[int, int]:
-    lo, hi = settings["weekend_window" if d.weekday() >= 5 else "weekday_window"]
-    return minutes(lo), minutes(hi)
+    ranges = study_windows(settings, d)
+    return (ranges[0][0], ranges[-1][1]) if ranges else (0, 0)
+
+
+def within_study_window(settings: dict, d: date, start: int, end: int) -> bool:
+    return any(lo <= start and end <= hi for lo, hi in study_windows(settings, d))
 
 
 def capacity_minutes(settings: dict, d: date) -> int:
     if d.isoformat() in settings.get("blocked_dates", []):
         return 0
-    return int(float(settings["weekend_hours" if d.weekday() >= 5 else "weekday_hours"]) * 60)
+    return min(int(float(settings["weekend_hours" if d.weekday() >= 5 else "weekday_hours"]) * 60),
+               sum(hi - lo for lo, hi in study_windows(settings, d)))
 
 
-def day_busy(data: dict, d: date, exclude_event: str | None = None) -> list[tuple[int, int]]:
+def day_busy(data: dict, d: date, exclude_event: str | None = None, include_study_windows: bool = False) -> list[tuple[int, int]]:
     if d.isoformat() in data["settings"].get("blocked_dates", []):
         return [(0, 24 * 60)]
-    return [(minutes(e["start"]), minutes(e["end"])) for e in events_on(data["events"], d) if e["id"] != exclude_event]
+    occupied = [(minutes(e["start"]), minutes(e["end"])) for e in events_on(data["events"], d) if e["id"] != exclude_event]
+    if not include_study_windows:
+        return occupied
+    # 把空檔以外的時間視為不可排，讓所有排程與補排共用相同限制，也不會跨過兩段空檔之間的休息時間。
+    cursor = 0
+    for lo, hi in study_windows(data["settings"], d):
+        if cursor < lo:
+            occupied.append((cursor, lo))
+        cursor = hi
+    if cursor < 1440:
+        occupied.append((cursor, 1440))
+    return occupied
 
 
 def first_fit(lo: int, hi: int, occupied: list[tuple[int, int]], length: int) -> int | None:
@@ -390,7 +445,7 @@ def _plan(data: dict, stable: bool) -> dict:
         if future_plan:
             d = date.fromisoformat(s["date"])
             lo, hi = minutes(s["start"]), minutes(s["end"])
-            if any(b_lo < hi and lo < b_hi for b_lo, b_hi in day_busy(data, d)):
+            if any(b_lo < hi and lo < b_hi for b_lo, b_hi in day_busy(data, d, include_study_windows=True)):
                 continue  # 行程後來加在這段時間（或改期移過來）：讀書時段讓開，重新排
             if s["date"] > t_iso and not s.get("pinned"):
                 w_lo, w_hi = window(st, d)
@@ -402,7 +457,7 @@ def _plan(data: dict, stable: bool) -> dict:
     if stable:
         kept = _trim_kept(data, kept, goals, today)
     for s in kept:  # 階段可能改過（或提早完成），未來時段的標籤跟著更新
-        if s["status"] == "planned" and s["date"] >= t_iso:
+        if s["status"] == "planned" and s["date"] >= t_iso and not s.get("from"):
             s["stage"] = stage_for(goals[s["goal_id"]], s["date"])
 
     occ: dict[str, list[tuple[int, int]]] = defaultdict(list)
@@ -413,7 +468,7 @@ def _plan(data: dict, stable: bool) -> dict:
     def ensure_day(d: date) -> str:
         iso = d.isoformat()
         if iso not in busy_cache:
-            occ[iso].extend(day_busy(data, d))
+            occ[iso].extend(day_busy(data, d, include_study_windows=True))
             busy_cache[iso] = True
         return iso
 
@@ -525,7 +580,8 @@ def _plan(data: dict, stable: bool) -> dict:
                 continue
             in_week = lambda s: ws.isoformat() <= s["date"] <= we.isoformat()  # noqa: E731
             already = done_where(g["id"], in_week) + hours_where(
-                g["id"], lambda s: in_week(s) and s["status"] == "planned" and s["date"] >= t_iso)
+                g["id"], lambda s: (s.get("makeup_week") == ws.isoformat() if s.get("makeup_week") else in_week(s))
+                and s["status"] == "planned" and s["date"] >= t_iso)
             need = float(g["weekly_hours"]) - already
             if need >= 0.5:
                 short = need - place(g, need, days)
@@ -575,10 +631,10 @@ def _trim_kept(data: dict, kept: list[dict], goals: dict, today: date) -> list[d
                     drop.add(s["id"])
                     extra -= session_hours(s)
         else:
-            for wk in {week_range(date.fromisoformat(s["date"]))[0] for s in future}:
+            for wk in {s.get("makeup_week") or week_range(date.fromisoformat(s["date"]))[0] for s in future}:
                 we = (date.fromisoformat(wk) + timedelta(days=6)).isoformat()
                 in_wk = [s for s in mine if wk <= s["date"] <= we]
-                fut = [s for s in future if wk <= s["date"] <= we]
+                fut = [s for s in future if (s.get("makeup_week") == wk if s.get("makeup_week") else wk <= s["date"] <= we)]
                 extra = (sum(credit(s) for s in in_wk) + sum(session_hours(s) for s in fut)
                          - float(g["weekly_hours"]))
                 for s in fut:
@@ -655,7 +711,7 @@ def earliest_slot(data: dict, length: int, d_from: date, d_to: date, after_minut
     d = d_from
     while d <= d_to:
         iso = d.isoformat()
-        occupied = day_busy(data, d)
+        occupied = day_busy(data, d, include_study_windows=True)
         used = 0
         for s in data["sessions"]:
             if s["date"] == iso and s["status"] in ("planned", "done", "partial"):
@@ -664,7 +720,7 @@ def earliest_slot(data: dict, length: int, d_from: date, d_to: date, after_minut
         lo, hi = window(st, d)
         if d == d_from and after_minute is not None:
             lo = max(lo, after_minute)
-        if capacity_minutes(st, d) - used >= length or used == 0:
+        if capacity_minutes(st, d) - used >= length:
             start = first_fit(lo, hi, occupied, length)
             if start is not None:
                 return {"date": iso, "start": hhmm(start), "end": hhmm(start + length)}
@@ -684,6 +740,26 @@ def missed_sessions(data: dict, today: date) -> list[dict]:
     goals = {g["id"]: g for g in data["goals"] if not g.get("done")}
     return [s for s in data["sessions"]
             if s["status"] == "planned" and lo <= s["date"] < today.isoformat() and s["goal_id"] in goals]
+
+
+def repeated_sessions(data: dict, today: date) -> list[dict]:
+    """同一天同一目標排兩段以上就提醒，階段不同也算；已完成的時段不移動。"""
+    goals = {g["id"]: g for g in data["goals"] if not g.get("done")}
+    groups = defaultdict(list)
+    for s in data["sessions"]:
+        if s["date"] >= today.isoformat() and s["status"] in ("planned", "done", "partial") and s["goal_id"] in goals:
+            groups[(s["date"], s["goal_id"])].append(s)
+    result = []
+    for (day, gid), sessions in sorted(groups.items()):
+        if len(sessions) < 2:
+            continue
+        sessions.sort(key=lambda s: (s["start"], s["id"]))
+        planned = [s for s in sessions if s["status"] == "planned"]
+        extra = planned if len(planned) < len(sessions) else planned[1:]
+        if extra:
+            result.append({"date": day, "goal_id": gid, "goal": goals[gid]["title"], "count": len(sessions),
+                           "session_ids": [s["id"] for s in extra]})
+    return result
 
 
 def goal_progress(data: dict, g: dict, today: date) -> dict:
@@ -730,7 +806,24 @@ def goal_progress(data: dict, g: dict, today: date) -> dict:
     return out
 
 
-SHOWN = ("planned", "done", "partial", "missed")  # 行事曆和今天頁會顯示的狀態（moved／skipped 不顯示）
+SHOWN = ("planned", "done", "partial", "missed")  # 回顧與統計保留「沒做」的歷史紀錄。
+CALENDAR_STATUSES = ("planned", "done", "partial")
+
+
+def calendar_sessions(data: dict, day: date) -> list[dict]:
+    """行事曆只保留仍有效的安排或實際完成部分，已沒做／移走的時段不占日期標記。"""
+    sessions = []
+    for s in data["sessions"]:
+        if s["date"] != day.isoformat() or s["status"] not in CALENDAR_STATUSES:
+            continue
+        shown = dict(s)
+        if s["status"] == "partial":
+            done = int(round(credit(s) * 60))
+            if not done:
+                continue
+            shown["end"] = hhmm(minutes(s["start"]) + done)
+        sessions.append(shown)
+    return sorted(sessions, key=lambda s: (s["start"], s["id"]))
 
 
 def today_view(data: dict, today: date) -> dict:
@@ -742,7 +835,7 @@ def today_view(data: dict, today: date) -> dict:
 
     return {"date": t_iso, "weekday": WEEKDAYS[today.weekday()],
             "events": events_on(data["events"], today),
-            "sessions": [with_goal(s) for s in data["sessions"] if s["date"] == t_iso and s["status"] in SHOWN],
+            "sessions": [with_goal(s) for s in calendar_sessions(data, today)],
             "missed": [with_goal(s) for s in missed_sessions(data, today)]}
 
 
@@ -785,7 +878,7 @@ def stats(data: dict, today: date) -> dict:
     t_iso = today.isoformat()
     goals = {g["id"]: g for g in data["goals"]}
     ss = [s for s in data["sessions"] if s["goal_id"] in goals]
-    todays = [s for s in ss if s["date"] == t_iso and s["status"] in SHOWN]
+    todays = calendar_sessions({"sessions": ss}, today)
     ws, we = week_range(today)
     week = [s for s in ss if ws <= s["date"] <= we and s["status"] in SHOWN]
     days = []
@@ -1047,7 +1140,7 @@ def busy_intervals(data: dict, date_from: date, date_to: date, exclude_event: st
     out = []
     d = date_from
     while d <= date_to:
-        for s, e in day_busy(data, d, exclude_event):
+        for s, e in day_busy(data, d, exclude_event, include_study_windows=False):
             out.append({"date": d.isoformat(), "start": hhmm(s), "end": hhmm(min(e, 23 * 60 + 59))})
         d += timedelta(days=1)
     return out

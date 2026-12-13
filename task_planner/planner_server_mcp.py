@@ -27,6 +27,7 @@ from mcp.types import Annotations
 
 import planner_core as core
 import planner_ops as ops
+import schedule_memory
 
 mcp = MCPServer("bloomly-planner", instructions="Bloomly：把使用者的目標（考試、報告、每週習慣）分成階段，"
                                                "排進行事曆的空檔，每天列出要做的事，沒做到就補排，每週回顧進度；"
@@ -171,6 +172,7 @@ def load() -> dict[str, Any]:
     ids_to_names(data)
     for k, v in core.DEFAULT_SETTINGS.items():
         data["settings"].setdefault(k, v)
+    ops.sync_schedule_notes(data)
     ops.replan(data)  # 每次啟動都依「今天」重新排未來的時段
     save(data)
     return data
@@ -241,6 +243,7 @@ def get_planner_state() -> str:
         return dumps({"today": t.isoformat(), "settings": db["settings"], "events": db["events"],
                       "goals": db["goals"], "sessions": db["sessions"], "progress": _progress(),
                       "today_view": core.today_view(db, t), "review": core.weekly_review(db, t),
+                      "repeated_sessions": core.repeated_sessions(db, t),
                       "checks": ops.analyse(db), "plan": db.get("plan"), "notes": db["notes"],
                       "history": db.get("history", []), "stats": core.stats(db, t),
                       "changes": db.get("changes"), "pending_reschedules": list(db.get("reschedule_proposals", {})),
@@ -276,7 +279,7 @@ def get_calendar(date_from: str, date_to: str) -> str:
                                                            "participants")} for e in core.events_on(db["events"], d)],
                          "sessions": [{"id": s["id"], "goal": goals.get(s["goal_id"]), "stage": s.get("stage"),
                                        "start": s["start"], "end": s["end"], "status": s["status"]}
-                                      for s in db["sessions"] if s["date"] == iso and s["status"] in ("planned", "done")]})
+                                      for s in core.calendar_sessions(db, d)]})
             d += timedelta(days=1)
         return dumps({"days": days})
 
@@ -447,11 +450,12 @@ def search_notes(query: str) -> str:
 @mcp.tool()
 def add_event(title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
-              priority: str = "normal", notes: str = "") -> str:
+              priority: str = "normal", notes: str = "", repeat: str = "none") -> str:
     """在行事曆加入固定行程。kind：class（每週的課，用 weekday 0＝週一…6＝週日）、exam（考試）、event（活動，
-    participants 填一起參加的人的名字，例如 ["阿哲", "小美"]）。一次性的行程用 date（YYYY-MM-DD）。start/end 是 HH:MM。"""
+    participants 填一起參加的人的名字，例如 ["阿哲", "小美"]）。一次性的行程用 date（YYYY-MM-DD）。start/end 是 HH:MM。
+    每週固定活動可用 kind=event、repeat=weekly 與 weekday，無需填 date。"""
     return write("add_event", args_of(title=title, kind=kind, date=date, start=start, end=end, weekday=weekday,
-                                      place=place, participants=participants, priority=priority, notes=notes))
+                                      place=place, participants=participants, priority=priority, notes=notes, repeat=repeat))
 
 
 @mcp.tool()
@@ -464,11 +468,11 @@ def add_events(events: list[dict[str, Any]]) -> str:
 def update_event(event_id: str, title: str | None = None, kind: str | None = None, date: str | None = None,
                  start: str | None = None, end: str | None = None, weekday: int | None = None,
                  place: str | None = None, participants: list[str] | None = None, priority: str | None = None,
-                 notes: str | None = None) -> str:
+                 notes: str | None = None, repeat: str | None = None) -> str:
     """修改行事曆行程（例如改期：date、start、end）。"""
     return write("update_event", args_of(event_id=event_id, title=title, kind=kind, date=date, start=start, end=end,
                                          weekday=weekday, place=place, participants=participants,
-                                         priority=priority, notes=notes))
+                                         priority=priority, notes=notes, repeat=repeat))
 
 
 @mcp.tool()
@@ -527,6 +531,24 @@ def reschedule_missed(session_id: str = "", goal_id: str = "") -> str:
 
 
 @mcp.tool()
+def preview_makeup(action: str, args: dict[str, Any], slots: list[dict[str, str]] | None = None) -> str:
+    """預覽回報或補排的原日期、新日期；slots 可指定 source_id、date、start。不寫入。"""
+    with _lock:
+        fresh()
+        return dumps(guard(ops.preview_makeup, db, action, args, slots))
+
+
+@mcp.tool()
+def confirm_makeup(action: str, args: dict[str, Any], revision: str, slots: list[dict[str, str]]) -> str:
+    """使用者確認後才儲存回報與補排；驗證預覽版本及每個新時段，不允許撞期或重複確認。"""
+    with _lock:
+        fresh()
+        result = guard(ops.confirm_makeup, db, action, args, revision, slots)
+        save(db)
+        return dumps(result)
+
+
+@mcp.tool()
 def report_session(session_id: str, status: str, minutes: int | None = None, note: str = "",
                    stage_done: bool = False) -> str:
     """回報一段讀書（晚上回顧用）：status＝done（做完）、partial（做了一部分，minutes 填實際分鐘數）、
@@ -556,32 +578,48 @@ def update_settings(weekday_hours: float | None = None, weekend_hours: float | N
                     max_goal_hours_per_day: float | None = None, session_minutes: int | None = None,
                     weekday_window: list[str] | None = None, weekend_window: list[str] | None = None,
                     blocked_dates: list[str] | None = None, today: str | None = None,
-                    checkin_time: str | None = None) -> str:
+                    checkin_time: str | None = None, weekday_windows: list[list[str]] | None = None,
+                    weekend_windows: list[list[str]] | None = None, blocked_ranges: list[dict[str, Any]] | None = None) -> str:
     """修改排程條件：平日／週末每天最多讀幾小時、同一目標每天上限、一段時段長度（分鐘）、
     平日／週末可讀書的時間範圍（["18:00","23:00"]）、不可用日期、模擬今天（空字串＝回到真實今天）、
-    晚上回報的時間（checkin_time，例如 "21:00"）。"""
+    晚上回報的時間（checkin_time，例如 "21:00"）。weekday_windows／weekend_windows 可給多段空檔（空清單＝沒有空檔）；
+    blocked_ranges 格式為 [{"start":"2026-12-16","end":"2026-12-18","title":"出遊"}]，名稱可留空，有名稱會顯示全天行程。"""
     return write("update_settings", args_of(weekday_hours=weekday_hours, weekend_hours=weekend_hours,
                                             max_goal_hours_per_day=max_goal_hours_per_day,
                                             session_minutes=session_minutes, weekday_window=weekday_window,
                                             weekend_window=weekend_window, blocked_dates=blocked_dates, today=today,
-                                            checkin_time=checkin_time))
+                                            checkin_time=checkin_time, weekday_windows=weekday_windows,
+                                            weekend_windows=weekend_windows, blocked_ranges=blocked_ranges))
 
 
 @mcp.tool()
-def save_note(text: str, tags: list[str] | None = None) -> str:
+def save_note(text: str, tags: list[str] | None = None, sync_calendar: bool = False) -> str:
     """記下使用者在對話中提到、但不是行程或目標的事實（例如「資料庫作業跟阿哲一組，週六 15:00 在圖書館討論」）。
     只存使用者親口說的內容，不要存推測。"""
     text = str(text).strip()[:300]
     if not text:
         raise ToolError("筆記內容不可空白。")
+    if sync_calendar and not schedule_memory.parse_weekly_event(text):
+        raise ToolError("還需要明確的每週星期、開始與結束時間，才能同步到行事曆。")
     with _lock:
-        note = {"id": f"n{db['next_note']}", "text": text, "tags": [str(t)[:20] for t in (tags or [])][:5],
-                "created": datetime.now().isoformat(timespec="seconds")}
-        db["next_note"] += 1
-        db["notes"].append(note)
-        db["notes"] = db["notes"][-200:]
-        save(db)
-        return f"📝 已記下 {note['id']}：{text}"
+        trial = copy.deepcopy(db)
+        parsed = schedule_memory.parse_weekly_event(text) if sync_calendar else None
+        note = next((n for n in trial["notes"] if schedule_memory.note_text(n["text"]) == schedule_memory.note_text(text)
+                     or (parsed is not None and schedule_memory.parse_weekly_event(n["text"]) == parsed)), None)
+        if note is None:
+            note = {"id": f"n{trial['next_note']}", "text": text, "tags": [str(t)[:20] for t in (tags or [])][:5],
+                    "created": datetime.now().isoformat(timespec="seconds")}
+            trial["next_note"] += 1
+            trial["notes"].append(note)
+            trial["notes"] = trial["notes"][-200:]
+        note["calendar_sync"] = bool(sync_calendar)
+        event = guard(ops.sync_schedule_note, trial, note) if sync_calendar else None
+        if event:
+            ops.replan(trial, cause="add_event")
+        save(trial)
+        db.clear()
+        db.update(trial)
+        return f"已記住：{text}" + (f"。已同步到行事曆：每週{core.WEEKDAYS[event['weekday']]} {event['start']}–{event['end']}「{event['title']}」。" if event else "。")
 
 
 @mcp.tool()
@@ -702,6 +740,8 @@ def prompt_planner(today: str) -> str:
         "並給 3～5 個階段；說每週要做多少（例如「每週運動 3 小時」）就用 type=weekly。固定時間的事才用 add_event。\n"
         "3. 使用者提到人、時間、地點等不屬於行程或目標的事實時，用 save_note 記下。問到以前提過的事，"
         "先看筆記；查不到就說「我沒有這筆紀錄」，絕對不能編。\n"
+        "使用者要求記住有明確日期或每週星期與起訖時間的事情時，這也是新增行程的要求；不能只存筆記就說已排好。"
+        "缺少時間時先詢問。只有記憶偏好、人名等不需占時間的事才只存筆記。使用者說不用新增行程時必須遵守。\n"
         "4. 修改資料的工具只在使用者明確要求時呼叫。這些呼叫會交給 Guard 與 Auditor，由使用者在畫面上確認後才執行；"
         "結果是 PENDING 時要說「已送出，請在下方確認」，不能說已完成；結果是 BLOCKED 時照實說明。\n"
         "5. 行程撞期時用 resolve_conflicts 依優先政策說明誰該讓；要改期、尤其牽涉其他人時，呼叫 coordinate_reschedule，"
@@ -711,7 +751,7 @@ def prompt_planner(today: str) -> str:
         "8. 工具結果裡有「讀書時段調整」時，一定要把哪一段從什麼時候挪到什麼時候告訴使用者，不能省略。\n"
         "9. 使用者說某段讀書做完、只做了一部分或沒做時，用 report_session 回報（partial 要給實際分鐘數，"
         "note 寫做到哪）；要日報或週報時用 get_report，照內容整理，不要自己編數字。\n"
-        "用繁體中文、親切簡潔地回答，條列重點即可。")
+        "用繁體中文、親切簡潔地回答，條列重點即可。回覆只用自然文字，不顯示程式碼、工具名稱、agent 名稱或執行紀錄。")
 
 
 def main() -> None:

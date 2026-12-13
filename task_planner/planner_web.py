@@ -35,6 +35,7 @@ from starlette.routing import Route
 
 import agents
 import planner_core as core
+import schedule_memory
 from security import BudgetExceeded, LlmBudget, RequestGuard
 
 ROOT = Path(__file__).resolve().parent
@@ -144,6 +145,9 @@ class PlannerHost:
         if name not in agents.AGENT_SCOPES.get(agent, set()):
             self.audit.record(rid, agent, name, "rejected", "超出這個 agent 的工具範圍", args)
             return False, f"REJECTED: {agent} 不能使用 {name}"
+        if name == "save_note" and agent != "User":
+            # 只有 Host 直接辨識的當前使用者要求，才能讓記憶同時寫入行事曆。
+            args = {**args, "sync_calendar": False}
         server = self.tool_server.get(name)
         if not server:
             self.audit.record(rid, agent, name, "unavailable", "沒有可用的 server 提供這個工具", args)
@@ -290,6 +294,27 @@ class PlannerHost:
     # ---------- 對話：Planner agent 的工具迴圈 ----------
 
     async def chat(self, message: str, today: str) -> dict[str, Any]:
+        event = schedule_memory.parse_weekly_event(message) if schedule_memory.is_memory_request(message) else None
+        if event:
+            rid = agents.AuditLog.new_request_id()
+            self.audit.record(rid, "Guard", "classify_intent", "command", prompt=message)
+            ok, reply = await self.call("User", "save_note", {"text": schedule_memory.note_text(message), "sync_calendar": True}, rid)
+            if ok:
+                state = await self.state()
+                target = next((e for e in state["events"] if core.is_weekly(e)
+                    and schedule_memory.normalize(e["title"]) == event["title"]
+                    and all(e.get(k) == event[k] for k in ("weekday", "start", "end"))), None)
+                verified = target is not None
+                self.audit.record(rid, "Auditor", "post_verify", "verified" if verified else "mismatch", "固定行程與記憶同步")
+                if not verified:
+                    reply = "筆記已記錄，但行事曆同步未通過檢查，請稍後重試。"
+                elif any(target["id"] in issue.get("event_ids", []) for issue in state["checks"] if issue["category"] == "conflict"):
+                    reply += "這個時段另有行程撞期，請到「今天」查看並調整。"
+            else:
+                reply = "這次未能記錄固定行程，請稍後再試。"
+            self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": reply}])
+            self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
+            return {"reply": reply, "trace": [], "pending": [], "request_id": rid}
         if not self.llm:
             return {"reply": "還沒有設定 Cloudflare 金鑰（.env），所以聊天功能暫停；其他規劃功能都可以正常使用喔！",
                     "trace": [], "pending": []}
@@ -409,7 +434,7 @@ async def full_state(h: PlannerHost) -> dict[str, Any]:
     state = await h.state()
     # 不再維護組員名單：行程上出現過的名字，新增行程時可以點一下帶入
     people = sorted({p for e in state["events"] for p in e.get("participants") or []})
-    return {"state": state, "ai": h.llm is not None, "people": people,
+    return {"state": state, "api_version": 8, "ai": h.llm is not None, "people": people,
             "group_ok": h.has_server("group"), "warnings": h.warnings}
 
 
