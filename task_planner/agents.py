@@ -48,6 +48,34 @@ GOAL = re.compile(r"(要考|想考|準備考|要準備|想要每週|每週要|�
 QUESTION = re.compile(r"[?？]|嗎|什麼|如何|怎麼|幾點|幾天|幾個|哪|是否|有沒有|誰|多久")
 
 
+# ---------- 省 token：依問題主題只把相關工具交給 LLM ----------
+# 每一輪呼叫 LLM 都要重送全部工具說明（26 個約 15,000 字），比問題本身大很多。
+# 先用關鍵字判斷主題，只給相關的工具；一個主題都對不到時才給全部，避免漏掉需要的工具。
+CORE_TOOLS = {"get_today", "get_calendar", "get_event", "list_goals", "check_plan", "search_notes", "save_note"}
+TOPIC_TOOLS: list[tuple[re.Pattern, set[str]]] = [
+    (re.compile(r"行程|課|活動|撞|衝突|空檔|有空|沒空|改期|改時間|延後|提前|約|會議|聚|社團|幾點|哪天|星期|禮拜|週[一二三四五六日天]"
+                r"|今天|明天|後天|下週|這週|\d{1,2}\s*[/月]\s*\d{1,2}"),
+     {"find_free_time", "check_event", "resolve_conflicts", "simulate_change", "coordinate_reschedule",
+      "add_event", "add_events", "update_event", "delete_event"}),
+    (re.compile(r"目標|讀書|準備|考|報告|作業|進度|階段|念|唸|複習|多益|習慣|運動|每週|小時|時數|做完|沒做|完成|補|分鐘|來不及"),
+     {"weekly_review", "propose_stages", "simulate_change", "add_goal", "update_goal", "delete_goal",
+      "set_goal_stages", "mark_session", "report_session", "reschedule_missed"}),
+    (re.compile(r"日報|週報|回顧|統計|表現|做了多少|總結"), {"get_report", "weekly_review", "report_session", "mark_session"}),
+    (re.compile(r"設定|可以讀書|讀書時間|每天最多|不能讀書|休息|放假|出國|旅行|請假"), {"update_settings", "find_free_time"}),
+]
+
+
+def select_tools(message: str) -> set[str] | None:
+    """回傳這句話用得到的工具名稱；None 表示對不到任何主題，要給全部工具。"""
+    picked = set(CORE_TOOLS)
+    matched = False
+    for pattern, tools in TOPIC_TOOLS:
+        if pattern.search(message):
+            picked |= tools
+            matched = True
+    return picked if matched else None
+
+
 def classify_intent(message: str) -> str:
     """回傳 command（明確要求修改）、question（提問）或 statement（陳述，例如只是告訴助理一件事）。"""
     text = str(message)
@@ -265,9 +293,10 @@ def fmt(key: str, value: Any) -> str:
 # ---------- 稽核紀錄（correlation id 串起同一個請求的所有步驟） ----------
 
 class AuditLog:
-    def __init__(self, path: Path, keep: int = 300):
-        self.path = path
+    def __init__(self, path: Path | None, keep: int = 300, sink: Any = None):
+        self.path = path  # 本機模式寫 jsonl 檔；雲端模式為 None，改由 sink 送到 Supabase
         self.keep = keep
+        self.sink = sink
         self.entries: list[dict[str, Any]] = []
 
     @staticmethod
@@ -286,11 +315,14 @@ class AuditLog:
             entry["user_prompt"] = str(prompt)[:200]
         self.entries.append(entry)
         self.entries = self.entries[-self.keep:]
-        try:
-            with self.path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-        except OSError:
-            pass
+        if self.sink:
+            self.sink(entry)
+        if self.path:
+            try:
+                with self.path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
         return entry
 
 

@@ -3,6 +3,7 @@
 LLM 每呼叫一次都要花 token（錢），所以「被人狂按、被別的網站偷打、被迴圈卡住」都會燒掉額度。這裡分四層擋：
 
 1. 來源檢查（RequestGuard）：只接受本機網址（Host 必須是 127.0.0.1／localhost，防 DNS rebinding）；
+   部署到雲端時，用 ALLOWED_HOSTS 加上自己的網域（例如 bloomly.onrender.com），其他網域一樣擋；
    POST 必須是 JSON，且 Origin 要是自己 → 其他網站的網頁不能偷偷叫你的 API 燒 token（CSRF）。
    請求內容有大小上限（截圖 9 MB，其他 64 KB）。
 2. 頻率限制（LlmBudget.check）：每分鐘最多幾次 LLM 呼叫、同一時間只處理一個 AI 請求（連按不會排隊燒 token）；
@@ -40,7 +41,7 @@ class BudgetExceeded(Exception):
 class LlmBudget:
     def __init__(self, per_minute: int | None = None, per_day: int | None = None, tokens_per_day: int | None = None,
                  burst: int = 5, burst_window: float = 10.0, cooldown: float = 60.0, clock=time.monotonic,
-                 usage_path: Path | None = None):
+                 usage_path: Path | None = None, store: Any = None):
         self.per_minute = per_minute if per_minute is not None else _env_int("LLM_PER_MINUTE", 20)
         self.per_day = per_day if per_day is not None else _env_int("LLM_CALLS_PER_DAY", 200)
         self.tokens_per_day = tokens_per_day if tokens_per_day is not None else _env_int("LLM_TOKENS_PER_DAY", 300_000)
@@ -52,6 +53,7 @@ class LlmBudget:
         self.day = date.today().isoformat()
         self.blocked = 0
         self.busy = asyncio.Lock()
+        self.store = store  # 雲端模式：cloud.UsageStore（存在 Supabase）；本機模式：下面的 sqlite
         self._usage = sqlite3.connect(usage_path if usage_path is not None else ":memory:")
         self._usage.execute("""CREATE TABLE IF NOT EXISTS daily_usage (
             day TEXT PRIMARY KEY, calls INTEGER NOT NULL DEFAULT 0, tokens INTEGER NOT NULL DEFAULT 0,
@@ -62,6 +64,8 @@ class LlmBudget:
         self._usage.close()
 
     def _totals(self, day: str) -> tuple[int, int, int]:
+        if self.store:
+            return (*self.store.totals("global", day), 0)
         return self._usage.execute(
             "SELECT calls, tokens, earlier_usage_missing FROM daily_usage WHERE day = ?", (day,)
         ).fetchone() or (0, 0, 0)
@@ -104,19 +108,25 @@ class LlmBudget:
         if self.per_minute and len(self.calls) >= self.per_minute:
             self.blocked += 1
             raise BudgetExceeded("這一分鐘 AI 用得太多次了，請等一下再試。")
-        with self._usage:
-            self._usage.execute("BEGIN IMMEDIATE")
-            calls, tokens, _ = self._totals(self.day)
-            if self.per_day and calls >= self.per_day:
-                self.blocked += 1
-                raise BudgetExceeded(f"今天的 AI 次數（{self.per_day} 次）用完了，明天會恢復；排程、打勾、回報、報告都還能用。")
-            if self.tokens_per_day and tokens >= self.tokens_per_day:
-                self.blocked += 1
-                raise BudgetExceeded("今天的 AI 額度用完了，明天會恢復；排程、打勾、回報、報告都還能用。")
-            self._usage.execute("""INSERT INTO daily_usage (day, calls) VALUES (?, 1)
-                ON CONFLICT(day) DO UPDATE SET calls = calls + 1""", (self.day,))
+        if self.store:
+            self._check_day_limits(*self._totals(self.day)[:2])
+            self.store.add("global", self.day, calls=1)
+        else:
+            with self._usage:
+                self._usage.execute("BEGIN IMMEDIATE")
+                self._check_day_limits(*self._totals(self.day)[:2])
+                self._usage.execute("""INSERT INTO daily_usage (day, calls) VALUES (?, 1)
+                    ON CONFLICT(day) DO UPDATE SET calls = calls + 1""", (self.day,))
         self.calls.append(now)
         return self.day
+
+    def _check_day_limits(self, calls: int, tokens: int) -> None:
+        if self.per_day and calls >= self.per_day:
+            self.blocked += 1
+            raise BudgetExceeded(f"今天的 AI 次數（{self.per_day} 次）用完了，明天會恢復；排程、打勾、回報、報告都還能用。")
+        if self.tokens_per_day and tokens >= self.tokens_per_day:
+            self.blocked += 1
+            raise BudgetExceeded("今天的 AI 額度用完了，明天會恢復；排程、打勾、回報、報告都還能用。")
 
     def charge(self, completion: Any, prompt_chars: int = 0, *, day: str | None = None) -> int:
         """記下這次用掉的 token；模型沒有回報用量時用字數估計（中文約 1 字 1 token）。"""
@@ -129,6 +139,9 @@ class LlmBudget:
             except (AttributeError, IndexError):
                 pass
             used = prompt_chars + len(text)
+        if self.store:
+            self.store.add("global", day or date.today().isoformat(), tokens=used)
+            return used
         with self._usage:
             self._usage.execute("""INSERT INTO daily_usage (day, tokens) VALUES (?, ?)
                 ON CONFLICT(day) DO UPDATE SET tokens = tokens + excluded.tokens""",
@@ -147,14 +160,21 @@ class LlmBudget:
 LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 
+def allowed_hosts() -> tuple[str, ...]:
+    """本機三個名稱，加上 .env 的 ALLOWED_HOSTS（逗號分隔，部署後的網域）。"""
+    extra = tuple(h.strip().lower() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip())
+    return LOCAL_HOSTS + extra
+
+
 class RequestGuard:
-    """ASGI middleware：只收本機來的請求、POST 必須是 JSON 而且來自自己的網頁、限制大小。"""
+    """ASGI middleware：只收本機（或 ALLOWED_HOSTS）來的請求、POST 必須是 JSON 而且來自自己的網頁、限制大小。"""
 
     def __init__(self, app: ASGIApp, big_paths: tuple[str, ...] = ("/api/import_image",),
                  small_limit: int = 64 * 1024, big_limit: int = 9 * 1024 * 1024, on_block=None):
         self.app, self.big_paths = app, big_paths
         self.small_limit, self.big_limit = small_limit, big_limit
         self.on_block = on_block
+        self.hosts = allowed_hosts()
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -188,12 +208,12 @@ class RequestGuard:
     def problem(self, scope: Scope, headers: dict[str, str]) -> tuple[int, str] | None:
         host = headers.get("host", "").rsplit(":", 1)[0] if not headers.get("host", "").startswith("[") \
             else headers.get("host", "").split("]")[0] + "]"
-        if host not in LOCAL_HOSTS:
-            return 403, "只接受本機（127.0.0.1）的請求"
+        if host.lower() not in self.hosts:
+            return 403, "不接受這個網址的請求"
         if scope.get("method") != "POST":
             return None
         origin = headers.get("origin")
-        if origin and origin.split("://", 1)[-1].rsplit(":", 1)[0] not in LOCAL_HOSTS:
+        if origin and origin.split("://", 1)[-1].rsplit(":", 1)[0].lower() not in self.hosts:
             return 403, "不接受其他網站送來的請求"
         if "application/json" not in headers.get("content-type", ""):
             return 415, "請求格式需為 JSON"

@@ -9,7 +9,10 @@ Importer：課表／行事曆截圖交給 vision 模型讀，結果一定先經 
 Without Cloudflare credentials the app still works with built-in stage templates (only chat and screenshot import pause).
 防濫用（security.py）：只收本機且同源的 JSON 請求、限制大小；LLM 每分鐘／每天的次數與 token 有上限，
 同時只處理一個 AI 請求，爆量會冷卻；每次呼叫都有 max_tokens；相同截圖與報告不重複呼叫。用完就降級，其他功能照常。
-LOCAL CLASSROOM DEMO ONLY: binds to 127.0.0.1, no authentication.
+兩種模式：
+- 本機模式（預設）：單人、不用登入，資料存 planner_data.json，只綁 127.0.0.1。
+- 雲端模式（.env 設了 SUPABASE_*）：Supabase Auth 登入；每個登入的帳號各開一個 planner MCP server（HostPool），
+  資料存在 Supabase 的 planner_data 表、稽核紀錄存 audit_log 表；稽核紀錄與記憶只有管理員（ADMIN_EMAILS）看得到。
 """
 import hashlib
 import asyncio
@@ -19,6 +22,7 @@ import os
 import re
 import sys
 import time
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -34,6 +38,7 @@ from starlette.responses import FileResponse, JSONResponse
 from starlette.routing import Route
 
 import agents
+import cloud
 import planner_core as core
 import schedule_memory
 from security import BudgetExceeded, LlmBudget, RequestGuard
@@ -51,6 +56,7 @@ MAX_IMAGE_CHARS = 8_000_000  # 前端會先把圖縮到 1800px 左右再送
 MAX_ROUNDS = 6
 MAX_CALLS = 12
 HISTORY_MESSAGES = 8
+MAX_TOOL_CHARS = 3000  # 一個工具結果最多送給 LLM 的字數
 PENDING_TTL = 15 * 60
 MAX_TOKENS = {"chat": 700, "json": 900, "vision": 1500, "comment": 260}  # 每次呼叫的輸出上限
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
@@ -100,7 +106,10 @@ class PlannerHost:
     """管理多個 MCP client session、各 agent 的工具範圍、待確認的修改與稽核紀錄。"""
 
     def __init__(self, clients: dict[str, Client], llm: AsyncOpenAI | None, warnings: list[str],
-                 backup: AsyncOpenAI | None = None, usage_path: Path | None = None):
+                 backup: AsyncOpenAI | None = None, usage_path: Path | None = None,
+                 budget: LlmBudget | None = None, audit: agents.AuditLog | None = None,
+                 locks: dict[str, asyncio.Lock] | None = None, user: dict[str, Any] | None = None,
+                 per_user_limit: int = 0, user_id: str = "", usage: Any = None):
         self.clients = clients
         self.backup = backup
         self.primary = llm
@@ -108,12 +117,19 @@ class PlannerHost:
         self.llm = llm or backup  # 只要有任一個可用，AI 功能就開著
         self.warnings = warnings
         self.locks = {name: asyncio.Lock() for name in clients}
+        self.locks.update(locks or {})  # 雲端模式大家共用一個 group server，也共用它的鎖
         self.tool_server: dict[str, str] = {}
         self.llm_tools: list[dict[str, Any]] = []
         self.chat_history: list[dict[str, Any]] = []
         self.pending: dict[str, dict[str, Any]] = {}
-        self.audit = agents.AuditLog(ROOT / "audit_log.jsonl")
-        self.budget = LlmBudget(usage_path=usage_path)
+        self.audit = audit or agents.AuditLog(ROOT / "audit_log.jsonl")
+        self.budget = budget or LlmBudget(usage_path=usage_path)  # 雲端模式：全站共用的額度
+        self.busy = asyncio.Lock()  # 同一個人同時只處理一個 AI 請求（連按不會排隊燒 token）
+        self.user = user  # 雲端模式：{"email", "admin"}；本機模式 None
+        self.user_limit = per_user_limit  # 雲端模式：每人每天最多幾次 AI 請求（0 = 不限）
+        self.user_day, self.user_calls = "", 0  # 沒有 usage（本機或測試）時，每人次數只記在記憶體
+        self.user_id = user_id
+        self.usage = usage  # 雲端模式：cloud.UsageStore，每人每天的次數與 token 存在 Supabase
         self.cache: dict[str, Any] = {}  # 相同截圖、相同報告的 AI 結果（不重複燒 token）
 
     def remember(self, key: str, value: Any) -> Any:
@@ -194,7 +210,9 @@ class PlannerHost:
             day = self.budget.check()
             try:
                 completion = await asyncio.wait_for(client.chat.completions.create(model=model, **kwargs), timeout=60.0)
-                self.budget.charge(completion, prompt_chars, day=day)
+                used = self.budget.charge(completion, prompt_chars, day=day)
+                if self.usage and self.user_id:
+                    self.usage.add(self.user_id, day, tokens=used)
                 return completion
             except (RateLimitError, APIConnectionError, APITimeoutError, InternalServerError, asyncio.TimeoutError) as exc:
                 # 每日額度用完重試也沒用，直接交給上層換備援
@@ -206,9 +224,21 @@ class PlannerHost:
     def admit(self, rid: str, label: str) -> None:
         """使用者送出會用到 AI 的請求：爆量偵測＋同時只處理一個。擋下時寫稽核紀錄並丟 BudgetExceeded。"""
         try:
-            if self.budget.busy.locked():
+            if self.busy.locked():
                 raise BudgetExceeded("上一個 AI 請求還在處理，等它回來再送。")
+            today = date.today().isoformat()
+            if today != self.user_day:
+                self.user_day, self.user_calls = today, 0
+            if self.usage and self.user_id:
+                self.user_calls = self.usage.totals(self.user_id, today)[0]
+            if self.user_limit:
+                if self.user_calls >= self.user_limit:
+                    raise BudgetExceeded(f"你今天的 AI 次數（{self.user_limit} 次）用完了，明天會恢復；"
+                                         "排程、打勾、回報、報告都還能用。")
             self.budget.admit()
+            self.user_calls += 1
+            if self.usage and self.user_id:
+                self.usage.add(self.user_id, today, calls=1)
         except BudgetExceeded as exc:
             self.audit.record(rid, "Guard", f"{label}(rate_limit)", "blocked", str(exc))
             raise
@@ -321,7 +351,7 @@ class PlannerHost:
         rid = agents.AuditLog.new_request_id()
         try:
             self.admit(rid, "chat")
-            async with self.budget.busy:
+            async with self.busy:
                 return await self._chat(rid, message, today)
         except BudgetExceeded as exc:
             return {"reply": f"🌙 {exc}", "trace": [{"agent": "Guard", "tool": "額度檢查", "ok": False,
@@ -359,8 +389,10 @@ class PlannerHost:
                              + "\n".join(f"- {n['text']}（{n['created'][:10]}）" for n in memory)})
         messages.append({"role": "user", "content": message[:1000]})
         # 依意圖動態縮小工具範圍：不是指令就根本不給寫入工具（Guard 仍會擋，雙重保險）
-        tools = self.llm_tools if intent == "command" else \
-            [t for t in self.llm_tools if t["function"]["name"] not in agents.WRITE_TOOLS]
+        # 省 token：再依主題只給相關工具（對不到主題就給全部）
+        wanted = agents.select_tools(message)
+        tools = [t for t in self.llm_tools if (wanted is None or t["function"]["name"] in wanted)
+                 and (intent == "command" or t["function"]["name"] not in agents.WRITE_TOOLS)]
         calls, leak_retry = 0, False
         seen: dict[str, str] = {}  # 同一輪重複的唯讀呼叫直接回傳上次結果，減少 LLM 繞圈（W10 exploration 成本）
         for _ in range(MAX_ROUNDS):
@@ -416,7 +448,13 @@ class PlannerHost:
                     "Guard" if status in ("PENDING", "BLOCKED") else "Planner"
                 trace.append({"agent": agent, "tool": name, "ok": status in ("COMPLETED", "PENDING"),
                               "status": status, "result": output[:160]})
+                if len(output) > MAX_TOOL_CHARS:  # 省 token：工具結果太長就截斷，之後每一輪都會重送
+                    output = output[:MAX_TOOL_CHARS] + "…（結果太長已截斷；需要更多請縮小日期範圍再查）"
                 messages.append({"role": "tool", "tool_call_id": tc.id, "content": f"{status}: {output}"})
+            if pending:
+                # 修改已送出、等使用者確認：不用再問 LLM，直接回覆。省 token，也避免模型重複送出同一個修改
+                answer = pending_reply(pending)
+                break
         else:
             messages.append({"role": "user", "content": "請不要再呼叫工具，直接根據上面的工具結果回覆我。"})
             completion = await self.llm_create(messages=messages, tools=tools, tool_choice="none")
@@ -426,8 +464,204 @@ class PlannerHost:
         return {"reply": answer, "trace": trace, "pending": pending, "coordination": coordination, "request_id": rid}
 
 
+def server_env() -> dict[str, str]:
+    return {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+
+
+class HostPool:
+    """雲端模式：每個登入的帳號一個 PlannerHost，各自開一個 planner MCP server（PLANNER_USER_ID 不同，
+    資料、對話、待確認修改都互不相通）。group server 不存資料，大家共用。閒置 30 分鐘就關掉，下次用到再開。
+    每個 server 都在自己的背景 task 裡開啟與關閉（MCP stdio client 必須在同一個 task 進出）。"""
+    IDLE = 30 * 60
+    MAX_HOSTS = int(os.getenv("MAX_ACTIVE_USERS", "30"))
+
+    def __init__(self, shared: dict[str, Any]):
+        self.shared = shared
+        self.hosts: dict[str, PlannerHost] = {}
+        self.stops: dict[str, asyncio.Event] = {}
+        self.starting: dict[str, asyncio.Future] = {}
+        self.tasks: set[asyncio.Task] = set()
+        self.last: dict[str, float] = {}
+        self.reaper: asyncio.Task | None = None
+
+    async def get(self, user: dict[str, Any]) -> PlannerHost:
+        uid = user["id"]
+        self.last[uid] = time.time()
+        if uid in self.hosts:
+            self.hosts[uid].user = {"email": user["email"], "admin": user["admin"]}
+            return self.hosts[uid]
+        if uid not in self.starting:
+            self._make_room()
+            ready = asyncio.get_running_loop().create_future()
+            self.starting[uid] = ready
+            task = asyncio.create_task(self._run(user, ready))
+            self.tasks.add(task)
+            task.add_done_callback(self.tasks.discard)
+        return await asyncio.shield(self.starting[uid])
+
+    async def _run(self, user: dict[str, Any], ready: asyncio.Future) -> None:
+        uid, stop = user["id"], asyncio.Event()
+        try:
+            async with contextlib.AsyncExitStack() as stack:
+                params = StdioServerParameters(command=sys.executable, args=[str(SERVERS["planner"])],
+                                               env={**server_env(), "PLANNER_USER_ID": uid}, cwd=str(ROOT))
+                clients = {"planner": await stack.enter_async_context(Client(params, mode="auto"))}
+                locks = {}
+                if self.shared["group"]:
+                    clients["group"], locks["group"] = self.shared["group"], self.shared["group_lock"]
+                sink = self.shared["sink"]
+                audit = agents.AuditLog(None, sink=lambda entry: sink.put(uid, entry))
+                audit.entries = await cloud.recent_audit(uid)
+                usage = self.shared["budget"].store
+                await usage.preload(uid, date.today().isoformat())  # 重開機後這個人今天用過幾次
+                h = PlannerHost(clients, self.shared["llm"], self.shared["warnings"], backup=self.shared["backup"],
+                                budget=self.shared["budget"], audit=audit, locks=locks,
+                                user={"email": user["email"], "admin": user["admin"]},
+                                per_user_limit=self.shared["per_user_limit"], user_id=uid, usage=usage)
+                await h.discover()
+                self.hosts[uid], self.stops[uid] = h, stop
+                ready.set_result(h)
+                await stop.wait()
+        except Exception as exc:
+            print(f"[Cloud] 使用者 {uid[:8]} 的 planner server 失敗：{type(exc).__name__}: {exc}")
+            if not ready.done():
+                ready.set_exception(exc)
+        finally:
+            self.hosts.pop(uid, None)
+            self.stops.pop(uid, None)
+            self.starting.pop(uid, None)
+
+    def _make_room(self) -> None:
+        if len(self.hosts) >= self.MAX_HOSTS:
+            oldest = min(self.hosts, key=lambda u: self.last.get(u, 0))
+            self.stops[oldest].set()
+
+    async def _reap(self) -> None:
+        while True:
+            await asyncio.sleep(60)
+            for uid in [u for u in self.hosts if time.time() - self.last.get(u, 0) > self.IDLE]:
+                self.stops[uid].set()
+
+    def start(self) -> None:
+        self.reaper = asyncio.create_task(self._reap())
+
+    async def close(self) -> None:
+        if self.reaper:
+            self.reaper.cancel()
+        for stop in list(self.stops.values()):
+            stop.set()
+        if self.tasks:
+            await asyncio.wait(self.tasks, timeout=10)
+
+
+def pending_reply(items: list[dict[str, Any]]) -> str:
+    lines = ["已送出，請在下方確認後才會執行："] + [f"• {p['summary']}" for p in items]
+    issues = [i["message"] for p in items for i in (p.get("audit") or {}).get("new_issues", [])][:3]
+    if issues:
+        lines.append("試算提醒：" + "；".join(issues))
+    return "\n".join(lines)
+
+
 def host(request: Request) -> PlannerHost:
-    return request.app.state.host
+    return getattr(request.state, "host", None) or request.app.state.host
+
+
+def is_cloud(request: Request) -> bool:
+    return getattr(request.app.state, "cloud", False)
+
+
+# ---------- 登入（只在雲端模式） ----------
+
+COOKIE_AT, COOKIE_RT = "bloomly_at", "bloomly_rt"
+EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def set_session(response: JSONResponse, request: Request, session: dict[str, Any]) -> None:
+    """token 放 httpOnly cookie（網頁的 JavaScript 讀不到）；https 時加 Secure；SameSite=Lax 擋跨站。"""
+    secure = request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+    response.set_cookie(COOKIE_AT, session["access_token"], max_age=int(session.get("expires_in") or 3600),
+                        httponly=True, samesite="lax", secure=secure, path="/")
+    if session.get("refresh_token"):
+        response.set_cookie(COOKIE_RT, session["refresh_token"], max_age=30 * 86400,
+                            httponly=True, samesite="lax", secure=secure, path="/")
+
+
+def clear_session(response: JSONResponse) -> None:
+    response.delete_cookie(COOKIE_AT, path="/")
+    response.delete_cookie(COOKIE_RT, path="/")
+
+
+async def current_user(request: Request) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """回傳（使用者, 新的 session）。access token 過期時用 refresh token 換新的。"""
+    access = request.cookies.get(COOKIE_AT)
+    if access and (user := await cloud.get_user(access)):
+        return user, None
+    refresh_token = request.cookies.get(COOKIE_RT)
+    if refresh_token:
+        try:
+            session = await cloud.refresh(refresh_token)
+        except cloud.AuthError:
+            return None, None
+        if user := await cloud.get_user(session.get("access_token", "")):
+            return user, session
+    return None, None
+
+
+def protected(handler, admin: bool = False):
+    """雲端模式：先確認登入，再把這個人的 PlannerHost 放進 request.state.host。本機模式直接執行。"""
+    async def endpoint(request: Request) -> JSONResponse:
+        if not is_cloud(request):
+            return await handler(request)
+        user, session = await current_user(request)
+        if not user:
+            response = JSONResponse({"ok": False, "login": True, "result": "請先登入"}, status_code=401)
+            clear_session(response)
+            return response
+        if admin and not user["admin"]:
+            return JSONResponse({"ok": False, "result": "只有管理員可以查看"}, status_code=403)
+        try:
+            request.state.host = await request.app.state.pool.get(user)
+        except Exception:
+            return JSONResponse({"ok": False, "result": "你的行事曆服務暫時無法啟動，請稍後重試。"}, status_code=503)
+        response = await handler(request)
+        if session:
+            set_session(response, request, session)
+        return response
+    return endpoint
+
+
+async def auth_login(request: Request) -> JSONResponse:
+    """登入或註冊（signup=true）。帳號密碼交給 Supabase Auth，後端不存密碼。"""
+    if not is_cloud(request):
+        return JSONResponse({"ok": False, "result": "本機模式不需要登入"}, status_code=400)
+    body = await request.json()
+    email, password = str(body.get("email", "")).strip()[:254], str(body.get("password", ""))[:128]
+    signup = body.get("signup") is True
+    if not EMAIL.match(email) or not password:
+        return JSONResponse({"ok": False, "result": "請輸入 Email 和密碼。"}, status_code=400)
+    if signup and len(password) < 8:
+        return JSONResponse({"ok": False, "result": "密碼至少 8 個字元。"}, status_code=400)
+    try:
+        session = await (cloud.sign_up if signup else cloud.sign_in)(email, password)
+    except cloud.AuthError as exc:
+        return JSONResponse({"ok": False, "result": str(exc)}, status_code=400)
+    if not session.get("access_token"):
+        return JSONResponse({"ok": False, "result": "註冊成功！請先到信箱點確認連結，再回來登入。"})
+    response = JSONResponse({"ok": True})
+    set_session(response, request, session)
+    return response
+
+
+async def auth_logout(request: Request) -> JSONResponse:
+    if is_cloud(request) and (access := request.cookies.get(COOKIE_AT)):
+        await cloud.sign_out(access)
+    response = JSONResponse({"ok": True})
+    clear_session(response)
+    return response
+
+
+async def me(request: Request) -> JSONResponse:
+    return JSONResponse({"cloud": is_cloud(request), "user": host(request).user if is_cloud(request) else None})
 
 
 async def full_state(h: PlannerHost) -> dict[str, Any]:
@@ -435,7 +669,7 @@ async def full_state(h: PlannerHost) -> dict[str, Any]:
     # 不再維護組員名單：行程上出現過的名字，新增行程時可以點一下帶入
     people = sorted({p for e in state["events"] for p in e.get("participants") or []})
     return {"state": state, "api_version": 8, "ai": h.llm is not None, "people": people,
-            "group_ok": h.has_server("group"), "warnings": h.warnings}
+            "group_ok": h.has_server("group"), "warnings": h.warnings, "user": h.user}
 
 
 async def index(_: Request) -> FileResponse:
@@ -481,7 +715,7 @@ async def stages(request: Request) -> JSONResponse:
     if body.get("ai", True) and not has_scope and h.llm:
         try:
             h.admit(rid, "goal_stages")
-            async with h.budget.busy:
+            async with h.busy:
                 steps = await h.ai_stages(goal, rid)
         except BudgetExceeded as exc:
             limited = str(exc)  # 額度用完：改用內建範本，並告訴使用者原因
@@ -526,7 +760,7 @@ async def import_image(request: Request) -> JSONResponse:
     else:
         try:
             h.admit(rid, "read_calendar_image")
-            async with h.budget.busy:
+            async with h.busy:
                 prompt = await h.clients["planner"].get_prompt("read_calendar_image", {"today": (await h.state())["today"]})
                 data = await h.ask_json(rid, "read_calendar_image", prompt.messages[0].content.text, image=image)
         except BudgetExceeded as exc:
@@ -621,7 +855,7 @@ async def report(request: Request) -> JSONResponse:
         else:
             try:
                 h.admit(rid, "report_comment")
-                async with h.budget.busy:
+                async with h.busy:
                     completion = await h.llm_create(max_tokens=MAX_TOKENS["comment"], temperature=0.4, messages=[
                         {"role": "system", "content": "你是 Bloomly 的讀書教練。根據使用者的報告，用繁體中文寫 2～3 句："
                          "先具體肯定做到的部分，再給一個明天或下週可以馬上做的小建議。只能用報告裡的數字，不要編造，"
@@ -638,7 +872,14 @@ async def report(request: Request) -> JSONResponse:
 
 
 async def usage(request: Request) -> JSONResponse:
-    return JSONResponse({"ai": host(request).llm is not None, **host(request).budget.snapshot()})
+    h = host(request)
+    mine = {}
+    if h.user_limit:  # 雲端模式：也回傳這個帳號自己今天用了幾次
+        today = date.today().isoformat()
+        used = h.usage.totals(h.user_id, today)[0] if h.usage and h.user_id else \
+            (h.user_calls if h.user_day == today else 0)
+        mine = {"my_calls": used, "my_limit": h.user_limit}
+    return JSONResponse({"ai": h.llm is not None, **h.budget.snapshot(), **mine})
 
 
 async def policy(request: Request) -> JSONResponse:
@@ -652,11 +893,13 @@ async def audit_log(request: Request) -> JSONResponse:
 
 @contextlib.asynccontextmanager
 async def lifespan(app: Starlette):
-    env = {**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
+    env = server_env()
     warnings: list[str] = []
+    app.state.cloud = cloud.enabled()
     async with contextlib.AsyncExitStack() as stack:
         clients: dict[str, Client] = {}
-        for name, path in SERVERS.items():
+        # 雲端模式：這裡只開共用的 group server；planner server 等使用者登入後才各自開（HostPool）
+        for name, path in ({"group": SERVERS["group"]} if app.state.cloud else SERVERS).items():
             params = StdioServerParameters(command=sys.executable, args=[str(path)], env=env, cwd=str(ROOT))
             try:
                 clients[name] = await stack.enter_async_context(Client(params, mode="auto"))
@@ -665,31 +908,52 @@ async def lifespan(app: Starlette):
                     raise
                 warnings.append(f"{name}-server 無法啟動（{type(exc).__name__}），改期協調只會檢查你自己的時間")
                 print(f"[MCP:{name}] 啟動失敗，降級執行：{exc}")
-        app.state.host = PlannerHost(clients, make_llm(), warnings, backup=make_backup_llm(),
-                                     usage_path=ROOT / "ai_usage.sqlite3")
-        stack.callback(app.state.host.budget.close)
-        if app.state.host.backup:
+        llm, backup = make_llm(), make_backup_llm()
+        if backup:
             print("[LLM] 備援已設定：Cloudflare 額度用完會改用 ATP Token", BACKUP_MODEL)
-        await app.state.host.discover()
-        print("[LLM]", MODEL if app.state.host.llm else "未設定（使用內建階段範本）")
+        print("[LLM]", MODEL if (llm or backup) else "未設定（使用內建階段範本）")
+        if app.state.cloud:
+            store = cloud.UsageStore()
+            await store.preload("global", date.today().isoformat())  # 重開機後今天的全站用量
+            stack.push_async_callback(store.close)
+            budget = LlmBudget(store=store)  # 用量存在 Supabase 的 ai_usage 表
+            stack.callback(budget.close)
+            sink = cloud.AuditSink()
+            sink.start()
+            stack.push_async_callback(sink.close)
+            pool = HostPool({"llm": llm, "backup": backup, "budget": budget, "warnings": warnings, "sink": sink,
+                             "group": clients.get("group"), "group_lock": asyncio.Lock(),
+                             "per_user_limit": int(os.getenv("LLM_CALLS_PER_USER_DAY", "30"))})
+            pool.start()
+            stack.push_async_callback(pool.close)
+            app.state.pool = pool
+            print("[Cloud] Supabase 模式：需要登入，每個帳號各自一個 planner server；管理員：",
+                  ", ".join(sorted(cloud.admin_emails())) or "（未設定 ADMIN_EMAILS）")
+        else:
+            app.state.host = PlannerHost(clients, llm, warnings, backup=backup, usage_path=ROOT / "ai_usage.sqlite3")
+            stack.callback(app.state.host.budget.close)
+            await app.state.host.discover()
         yield
 
 
 app = Starlette(routes=[
     Route("/", index),
-    Route("/api/state", get_state),
-    Route("/api/tool", run_tool, methods=["POST"]),
-    Route("/api/stages", stages, methods=["POST"]),
-    Route("/api/estimate", estimate, methods=["POST"]),
-    Route("/api/import_image", import_image, methods=["POST"]),
-    Route("/api/chat", chat, methods=["POST"]),
-    Route("/api/confirm", confirm, methods=["POST"]),
-    Route("/api/coordinate", coordinate, methods=["POST"]),
-    Route("/api/tally", tally, methods=["POST"]),
-    Route("/api/audit", audit_log),
-    Route("/api/policy", policy),
-    Route("/api/report", report, methods=["POST"]),
-    Route("/api/usage", usage),
+    Route("/api/auth/login", auth_login, methods=["POST"]),
+    Route("/api/auth/logout", auth_logout, methods=["POST"]),
+    Route("/api/me", protected(me)),
+    Route("/api/state", protected(get_state)),
+    Route("/api/tool", protected(run_tool), methods=["POST"]),
+    Route("/api/stages", protected(stages), methods=["POST"]),
+    Route("/api/estimate", protected(estimate), methods=["POST"]),
+    Route("/api/import_image", protected(import_image), methods=["POST"]),
+    Route("/api/chat", protected(chat), methods=["POST"]),
+    Route("/api/confirm", protected(confirm), methods=["POST"]),
+    Route("/api/coordinate", protected(coordinate), methods=["POST"]),
+    Route("/api/tally", protected(tally), methods=["POST"]),
+    Route("/api/audit", protected(audit_log, admin=True)),
+    Route("/api/policy", protected(policy)),
+    Route("/api/report", protected(report), methods=["POST"]),
+    Route("/api/usage", protected(usage)),
 ], lifespan=lifespan, middleware=[Middleware(RequestGuard, on_block=lambda path, msg: _blocked(path, msg))])
 
 
@@ -697,8 +961,12 @@ def _blocked(path: str, message: str) -> None:
     h = getattr(app.state, "host", None)
     if h:
         h.audit.record("-", "Guard", f"http {path}", "blocked", message)
+    else:
+        print(f"[Guard] 擋下 {path}：{message}")
 
 if __name__ == "__main__":
-    port = int(os.getenv("PLANNER_PORT", "8000"))
+    port = int(os.getenv("PORT") or os.getenv("PLANNER_PORT", "8000"))  # 雲端平台（Render 等）會給 PORT
+    bind = os.getenv("PLANNER_HOST", "127.0.0.1")  # 部署到雲端時設 0.0.0.0
     print(f"打開瀏覽器：http://127.0.0.1:{port}")
-    uvicorn.run(app, host="127.0.0.1", port=port)
+    # 雲端平台前面有反向代理：信任它轉來的 X-Forwarded-Proto，才知道是 https（cookie 要加 Secure）
+    uvicorn.run(app, host=bind, port=port, forwarded_allow_ips="*" if bind != "127.0.0.1" else None)

@@ -37,6 +37,10 @@ body{
     background-color:var(--bg);background-image:var(--petals);background-size:160px 160px;box-shadow:0 0 60px rgba(150,110,110,.15)}
 }
 button,input,select,textarea{font:inherit;color:inherit;letter-spacing:inherit}
+.auth-card{max-width:420px;margin:12vh auto 0}
+.auth-form{display:flex;flex-direction:column;gap:12px;margin-top:14px}
+.auth-form .btn.sm{align-self:center;border:none;background:none;color:var(--ink-soft)}
+.auth-msg{margin:0;font-size:.88rem;color:var(--rose-d)}
 .wrap{max-width:var(--app-w);margin:0 auto;padding:14px 16px calc(var(--nav-h) + var(--safe-b) + 26px)}
 .card{background:var(--paper);border:var(--line);border-radius:var(--r);padding:18px;box-shadow:var(--shadow)}
 .page{display:flex;flex-direction:column;gap:18px}
@@ -488,6 +492,21 @@ html[data-motion="reduce"] .makeup-arrived{animation:none}
   <noscript><p>Bloomly 需要啟用 JavaScript 才能載入。</p></noscript>
 </main>
 
+<!-- 登入／註冊：只有雲端模式（Supabase）才會出現；本機模式不用登入 -->
+<main class="wrap" id="authBox" hidden>
+  <div class="card auth-card">
+    <h2><span class="orn"></span>登入 Bloomly</h2>
+    <small id="authHint">用 Email 登入；每個帳號的行事曆和目標都是分開的，別人看不到。</small>
+    <form id="authForm" class="auth-form">
+      <label class="field">Email<input class="inp" id="authEmail" type="email" autocomplete="email" required maxlength="254"></label>
+      <label class="field">密碼<input class="inp" id="authPass" type="password" autocomplete="current-password" required minlength="6" maxlength="128"></label>
+      <p class="auth-msg" id="authMsg" role="alert" hidden></p>
+      <button class="btn pink" type="submit" id="authSubmit">登入</button>
+      <button class="btn sm" type="button" id="authSwitch">還沒有帳號？註冊</button>
+    </form>
+  </div>
+</main>
+
 <main class="wrap" id="appMain" hidden>
 
   <!-- 今天 -->
@@ -613,13 +632,13 @@ html[data-motion="reduce"] .makeup-arrived{animation:none}
       </form>
     </div>
 
-    <div class="card">
+    <div class="card" id="notesCard">
       <h2><span class="orn"></span>助理記得的事</h2>
       <small>你在對話裡請助理記住的事。對話再長也查得到；查不到時助理會說沒有紀錄。</small>
       <ul class="log" id="noteList"></ul>
     </div>
 
-    <div class="card">
+    <div class="card" id="auditCard">
       <div class="card-head">
         <h2><span class="orn"></span>稽核紀錄</h2>
         <button class="btn sm" type="button" id="auditRefresh">重新整理</button>
@@ -629,7 +648,7 @@ html[data-motion="reduce"] .makeup-arrived{animation:none}
       <details class="policy"><summary>撞期優先政策（系統怎麼決定誰該讓）</summary><div id="policyText">讀取中…</div></details>
     </div>
 
-    <div class="card">
+    <div class="card" id="demoCard">
       <div class="card-head"><h2><span class="orn"></span>展示資料</h2></div>
       <p id="demoTxt" style="margin:0 0 10px;font-size:.92rem"></p>
       <button class="btn pink" type="button" id="demoBtn"></button>
@@ -641,6 +660,10 @@ html[data-motion="reduce"] .makeup-arrived{animation:none}
         <span class="badge" id="aiBadge"><span class="dot"></span>連線中…</span>
         <span class="badge" id="grpBadge"><span class="dot"></span>訊息服務</span>
         <button class="btn sm" id="motionBtn" type="button" aria-pressed="false">減少動態效果：關</button>
+      </div>
+      <div class="setting-controls" id="acctRow" hidden style="margin-top:10px">
+        <span class="badge">已登入：<b id="acctEmail"></b></span>
+        <button class="btn sm" type="button" id="logoutBtn">登出</button>
       </div>
     </div>
   </section>
@@ -810,6 +833,7 @@ const WD = ["日","一","二","三","四","五","六"];
 const WDN = ["一","二","三","四","五","六","日"]; // 0 = 週一（和後端一致）
 let S = null, AI = false, busy = false, page = null, view = "week", anchor = null, selected = null;
 let PEOPLE = [], GROUP_OK = true, WARN = [];
+let USER = null;  // 雲端模式：{email, admin}；本機模式 null（自己一個人用，全部都看得到）
 let MAKEUP = null;
 let SET_DRAFT = null, SET_DIRTY = false, editingBlock = null;
 let availabilityGesture = null, availabilityClickUntil = 0;
@@ -823,6 +847,15 @@ function applyState(r) {
   if ("group_ok" in r) GROUP_OK = r.group_ok;
   if (r.warnings) WARN = r.warnings;
   if ("ai" in r) AI = r.ai;
+  if ("user" in r) { USER = r.user || null; applyRole(); }
+}
+/* 一般帳號不顯示「助理記得的事」「稽核紀錄」（給管理員與評審看的）；雲端帳號沒有展示資料切換 */
+const isAdmin = () => !USER || USER.admin;
+function applyRole() {
+  $("#notesCard").hidden = $("#auditCard").hidden = !isAdmin();
+  $("#demoCard").hidden = !!S?.cloud;
+  $("#acctRow").hidden = !USER;
+  $("#acctEmail").textContent = USER?.email || "";
 }
 /* 參與者：直接打名字（只是標籤，用來決定撞期時誰比較難改、訊息要叫誰）；出現過的名字可以點一下帶入 */
 const peoplePicker = (sel = []) => `<input class="inp" data-people maxlength="80" value="${esc(sel.join("、"))}"
@@ -896,6 +929,7 @@ addEventListener("hashchange", () => show(location.hash.slice(1)));
 /* ---------- api ---------- */
 async function post(url, body) {
   const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
+  if (r.status === 401 && !url.startsWith("/api/auth/")) showLogin("登入已過期，請重新登入。");
   return r.json();
 }
 const cleanErr = t => String(t).replace(/^Error executing tool \w+:\s*/, "").replace(/（已重新排讀書時段；目前 \d+ 個需要處理的問題）/, "");
@@ -1085,6 +1119,7 @@ document.addEventListener("focusout", e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape" && tpPanel) { e.preventDefault(); e.stopPropagation(); tpClose(); } }, true);
 async function load() {
   const response = await fetch("/api/state", {cache: "no-store"});
+  if (response.status === 401) throw Object.assign(new Error("請先登入"), {login: true});
   if (!response.ok) throw new Error("行事曆資料無法載入");
   const r = await response.json();
   if (!r.state) throw new Error("沒有收到行事曆資料");
@@ -1101,6 +1136,7 @@ async function loadPolicy() {
   } catch (e) { $("#policyText").textContent = "讀取失敗"; }
 }
 async function loadAudit() {
+  if (!isAdmin()) return;
   try {
     const r = await (await fetch("/api/audit")).json();
     const cls = d => ["error","rejected","blocked","mismatch","risk","unavailable","no_json"].includes(d) ? "bad" : ["pending","warn","fallback","worse"].includes(d) ? "wait" : "good";
@@ -2682,11 +2718,48 @@ async function startApp() {
     $("#startup").hidden = true;
     $("#appMain").hidden = $("#appNav").hidden = $("#chatBtn").hidden = false;
   } catch (e) {
+    if (e.login) { showLogin(); return; }
     title.textContent = "暫時無法讀取資料";
     message.textContent = e.message?.includes("重新啟動") ? e.message : "請確認 Bloomly 本機服務正在執行，然後重試。";
     retry.hidden = false;
   }
 }
+let authSignup = false;
+function showLogin(message = "") {
+  $("#startup").hidden = $("#appMain").hidden = $("#appNav").hidden = $("#chatBtn").hidden = true;
+  $("#authBox").hidden = false;
+  $("#authMsg").hidden = !message; $("#authMsg").textContent = message;
+}
+function syncAuthMode() {
+  $("#authSubmit").textContent = authSignup ? "註冊並登入" : "登入";
+  $("#authSwitch").textContent = authSignup ? "已經有帳號？登入" : "還沒有帳號？註冊";
+  $("#authPass").autocomplete = authSignup ? "new-password" : "current-password";
+  $("#authHint").textContent = authSignup ? "密碼至少 8 個字元。新帳號從空白的行事曆開始。"
+    : "用 Email 登入；每個帳號的行事曆和目標都是分開的，別人看不到。";
+}
+$("#authSwitch").onclick = () => { authSignup = !authSignup; syncAuthMode(); $("#authMsg").hidden = true; };
+$("#authForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const btn = $("#authSubmit");
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    const r = await post("/api/auth/login", {email: $("#authEmail").value.trim(), password: $("#authPass").value, signup: authSignup});
+    if (r.ok) {
+      $("#authPass").value = ""; $("#authBox").hidden = true; $("#startup").hidden = false;
+      await startApp();
+    } else {
+      $("#authMsg").hidden = false; $("#authMsg").textContent = r.result || "登入失敗，請再試一次。";
+    }
+  } catch (err) {
+    $("#authMsg").hidden = false; $("#authMsg").textContent = "連不上 Bloomly，請稍後再試。";
+  } finally { btn.disabled = false; }
+});
+$("#logoutBtn").onclick = async () => {
+  if (!await confirmBox("要登出嗎？", "登出後要重新輸入 Email 和密碼才能使用。", "登出")) return;
+  try { await post("/api/auth/logout", {}); } catch (e) {}
+  location.hash = ""; location.reload();
+};
 $("#startupRetry").onclick = startApp;
 startApp();
 </script>

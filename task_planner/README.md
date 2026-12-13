@@ -22,6 +22,24 @@ LLM 使用上一層 `.env` 的 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`�
 「設定 → 展示資料」可以一鍵換成展示範例（自己的資料會先備份到 `planner_data.mine.json`，隨時換回）。
 舊版（v1 任務清單）的資料第一次啟動時會自動轉換：有時間的任務變成行事曆行程，沒做完的大任務變成目標，原檔留在 `planner_data.v1.json`。
 
+### 環境變數
+
+必填的只有 `.env.example` 裡那幾個（Cloudflare、ATP 備援、Supabase）。下面都是選填，沒設就用預設值：
+
+| 變數 | 預設 | 用途 |
+|---|---|---|
+| `CLOUDFLARE_MODEL`／`CLOUDFLARE_VISION_MODEL` | Llama 3.3 70B／Llama 4 Scout | 換聊天／讀截圖的模型 |
+| `ATP_MODEL`／`ATP_VISION_MODEL` | `gpt-6-luna` | 備援模型（請勿改用中國模型） |
+| `LLM_PER_MINUTE`／`LLM_CALLS_PER_DAY`／`LLM_TOKENS_PER_DAY` | 20／200／300000 | 全站 AI 用量上限（0 = 不限） |
+| `LLM_CALLS_PER_USER_DAY` | 30 | 雲端模式每個帳號每天的 AI 請求次數 |
+| `MAX_ACTIVE_USERS` | 30 | 雲端模式同時開著的 planner server 上限（閒置 30 分鐘自動關） |
+| `BLOOMLY_MODE=local` | — | 填了 Supabase 但這次想用本機單人模式 |
+| `PLANNER_PORT`／`S1_PORT` | 8000／8001 | 連接埠（雲端平台給的 `PORT` 優先） |
+| `PLANNER_HOST` | `127.0.0.1` | 部署到雲端時設 `0.0.0.0` |
+| `ALLOWED_HOSTS` | — | 部署後的網域（例如 `bloomly.onrender.com`），其他網域一律擋下 |
+| `PLANNER_DATA`／`GROUP_DATA` | 旁邊的 json | 本機模式的資料檔位置（測試用） |
+| `LLM_PROVIDER` 與 `AZURE_OPENAI_*` | `cloudflare` | 只有 System 1（對照組）會用到 |
+
 ## 三種資料
 
 | | 是什麼 | 從哪裡來 | 誰能改 |
