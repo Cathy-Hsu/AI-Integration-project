@@ -1,7 +1,8 @@
 # Secrets: never commit real keys (copy .env.example to .env instead)
 .env
 .env.*
-!.env.example
+# Only the root template is shared; keep its credential values empty.
+!/.env.example
 
 # Python
 .venv*/
