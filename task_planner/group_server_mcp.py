@@ -73,13 +73,15 @@ CN_NUM = {"一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5}
 
 
 @mcp.tool()
-def tally_replies(option_count: int, replies: str) -> str:
+def tally_replies(option_count: int, replies: str, members: list[str] | None = None) -> str:
     """統計大家的回覆：replies 是使用者貼上的回覆文字（一行一個人，例如「阿哲：1 3」「小美 都不行」）。
-    回傳每個時段幾個人可以、最多人可以的時段。用規則讀數字，不呼叫 LLM。"""
+    回傳每個時段幾個人可以、最多人可以的時段。提供 members 時，只預填名單內格式明確的回覆。"""
     n = max(1, min(int(option_count), 5))
     rows = [r.strip() for r in str(replies)[:2000].splitlines() if r.strip()]
     if not rows:
         raise ToolError("請貼上大家的回覆，一行一個人。")
+    if members is not None:
+        return dumps(_preview_replies(n, rows, members))
     counts, people, unclear = [0] * n, [], []
     for row in rows:
         m = re.match(r"^\s*([^:：\s\d]{1,10})\s*[:：]?\s*(.*)$", row)
@@ -103,6 +105,41 @@ def tally_replies(option_count: int, replies: str) -> str:
     everyone = best is not None and counts[best] == len(people)
     return dumps({"counts": counts, "people": people, "unclear": unclear,
                   "best": None if best is None else best + 1, "everyone_ok": everyone})
+
+
+def _preview_replies(option_count: int, rows: list[str], members: list[str]) -> dict:
+    """從短格式回覆產生預填建議，交由使用者核對後儲存。"""
+    choices: dict[str, list[int]] = {}
+    seen: set[str] = set()
+    unclear = []
+    names = sorted(set(members), key=len, reverse=True)
+    for row in rows:
+        for name in names:
+            match = re.fullmatch(re.escape(name) + r"(?:\s*[:：]\s*|\s+)(.+)", row)
+            if match:
+                break
+        else:
+            unclear.append(row[:80])
+            continue
+        if name in seen:
+            choices.pop(name, None)
+            unclear.append(f"{name} 有多筆回覆，請手動勾選。")
+            continue
+        seen.add(name)
+        body = match[1].strip()
+        if body in ("都不行", "都沒空", "都不可以"):
+            choices[name] = []
+        elif body in ("都可以", "都行", "全部可以"):
+            choices[name] = list(range(1, option_count + 1))
+        elif re.fullmatch(r"[1-5一二兩三四五](?:[、,，\s]+[1-5一二兩三四五])*", body):
+            picks = {int(t) if t.isascii() else CN_NUM[t] for t in re.split(r"[、,，\s]+", body)}
+            if max(picks) <= option_count:
+                choices[name] = sorted(picks)
+            else:
+                unclear.append(row[:80])
+        else:
+            unclear.append(row[:80])
+    return {"people": [{"name": name, "ok": options} for name, options in choices.items()], "unclear": unclear}
 
 
 # ---------- resources ----------

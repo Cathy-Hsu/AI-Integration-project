@@ -19,9 +19,10 @@ from pathlib import Path
 from typing import Any
 
 WRITE_TOOLS = {"add_event", "add_events", "update_event", "delete_event", "add_goal", "update_goal", "delete_goal",
-               "set_goal_stages", "mark_session", "reschedule_missed", "update_settings"}
+               "set_goal_stages", "mark_session", "report_session", "reschedule_missed", "update_settings"}
 READ_TOOLS = {"get_today", "get_calendar", "get_event", "list_goals", "weekly_review", "check_plan",
-              "resolve_conflicts", "simulate_change", "propose_stages", "search_notes", "check_event", "find_free_time"}
+              "resolve_conflicts", "simulate_change", "propose_stages", "search_notes", "check_event", "find_free_time",
+              "get_report"}
 AGENT_SCOPES: dict[str, set[str]] = {
     "Planner": {*READ_TOOLS, "save_note", *WRITE_TOOLS},
     "Auditor": {"simulate_change", "check_plan", "get_planner_state"},
@@ -29,12 +30,14 @@ AGENT_SCOPES: dict[str, set[str]] = {
     "Memory": {"search_notes"},
     "Importer": {"validate_events"},
     "User": {"get_planner_state", "propose_stages", "validate_events", "check_event", "save_note", "delete_note",
-             "switch_dataset", *WRITE_TOOLS},
+             "switch_dataset", "get_report", "get_reschedule_proposal", "save_reschedule_proposal",
+             "save_reschedule_replies", "apply_reschedule", *WRITE_TOOLS},
+    "Reporter": {"get_report"},
 }
 
 # ---------- Guard：意圖判斷 ----------
 
-ACTION = r"(新增|加入|加上|加進|加一個|排進|排入|建立|安排|改成|改到|改為|改期|延到|延後|延期|提前|挪到|移到|換到|補排|補回|刪掉|刪除|取消|移除|設定|設為|標記|打勾|拆解|拆成|分成|重排|重新排|調整|更新|完成了|做完)"
+ACTION = r"(新增|加入|加上|加進|加一個|排進|排入|建立|安排|改成|改到|改為|改期|延到|延後|延期|提前|挪到|移到|換到|補排|補回|刪掉|刪除|取消|移除|設定|設為|標記|打勾|拆解|拆成|分成|重排|重新排|調整|更新|完成了|做完|回報|沒做|只做了|讀到)"
 NEGATED = re.compile(r"(?<![要用])(不用|不要|別|不必|勿|先不|不需要)\s*(幫我)?\s*" + ACTION)
 COMMAND = re.compile(ACTION)
 ADVICE = re.compile(r"(哪些|哪個|怎麼|如何|要不要|應不應該|該不該|比較好|好嗎|適合)")
@@ -125,9 +128,11 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         g = _find(after["goals"], args.get("goal_id", ""))
         ok = bool(g and g.get("stages"))
         return ok, f"有 {len(g['stages'])} 個階段" if ok else "階段沒有更新"
-    if tool == "mark_session":
+    if tool in ("mark_session", "report_session"):
         s = next((x for x in after["sessions"] if x["id"] == args.get("session_id")), None)
         ok = bool(s) and s["status"] == args.get("status", "done")
+        if ok and tool == "report_session" and args.get("status") == "partial":
+            ok = s.get("done_minutes") == int(args.get("minutes") or 0)
         return ok, "狀態已更新" if ok else "狀態沒有改成功"
     if tool == "reschedule_missed":
         moved = sum(s["status"] == "moved" for s in after["sessions"]) - sum(
@@ -137,7 +142,9 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         s = after["settings"]
         wrong = []
         for k, v in args.items():
-            if k == "blocked_dates":
+            if k == "checkin_time":
+                pass
+            elif k == "blocked_dates":
                 v = sorted(set(v))
             elif k == "today":
                 v = v or None
@@ -188,6 +195,12 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
         return f"修改目標{name}：" + "、".join(f"{FIELD_NAMES.get(k, k)} → {fmt(k, v)}" for k, v in fields.items())
     if tool == "reschedule_missed":
         return "把沒做到的讀書時段補到最近的空檔"
+    if tool == "report_session":
+        s = next((x for x in state["sessions"] if x["id"] == args.get("session_id")), None)
+        g = _find(state["goals"], s["goal_id"]) if s else None
+        what = f"「{g['title']}」{s['date'][5:]} {s['start']}" if s and g else args.get("session_id")
+        word = {"done": "做完", "partial": f"做了 {args.get('minutes')} 分鐘", "missed": "沒做"}.get(args.get("status"), "")
+        return f"回報讀書時段 {what}：{word}" + (f"（{args['note']}）" if args.get("note") else "")
     if tool == "mark_session":
         return f"把讀書時段 {args.get('session_id')} 標成「{ {'done': '做完', 'planned': '還沒做', 'skipped': '略過'}.get(args.get('status', 'done'), '')}」"
     if tool == "update_settings":
@@ -200,7 +213,7 @@ FIELD_NAMES = {"title": "名稱", "kind": "類型", "date": "日期", "due": "�
                "total_hours": "總時數", "weekly_hours": "每週時數", "done": "完成", "scope": "範圍", "familiarity": "熟悉程度",
                "weekday_hours": "平日時數", "weekend_hours": "週末時數", "max_goal_hours_per_day": "單一目標每日上限",
                "session_minutes": "每段分鐘", "weekday_window": "平日時間", "weekend_window": "週末時間",
-               "blocked_dates": "不可用日", "today": "模擬今天"}
+               "blocked_dates": "不可用日", "today": "模擬今天", "checkin_time": "晚上回報時間"}
 
 
 def fmt(key: str, value: Any) -> str:
@@ -251,21 +264,20 @@ class AuditLog:
 
 # ---------- Coordinator：跨兩個 MCP server 的改期協調 ----------
 
-async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str = "", days: int = 14) -> dict[str, Any]:
-    """1) planner 取行程 → 2) planner 從使用者自己的行事曆找空檔 → 3) planner 試算評分
-    → 4) group 產生「請對方選編號」的訊息草稿。不需要別人的行程；任何一步失敗都回報，不會寫入資料。"""
+async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str = "", days: int = 14,
+                                replace_id: str | None = None, replace_revision: int = 0) -> dict[str, Any]:
+    """找出使用者的空檔並試算。只有使用者從改期介面建立提案時才提供 replace_id。"""
     agent = "Coordinator"
     started = time.perf_counter()
     ok, text = await host.call(agent, "get_event", {"event_id": event_id}, rid)
     if not ok:
         return {"ok": False, "error": text}
     event = json.loads(text)
-    if event["kind"] == "class" or not event.get("date"):
-        return {"ok": False, "error": "每週的課不能改期協調；只有單次的行程可以。"}
+    if event["kind"] != "event" or not event.get("date"):
+        return {"ok": False, "error": "固定的課或考試不能用改期協調移動。"}
     duration = (int(event["end"][:2]) * 60 + int(event["end"][3:])) - (int(event["start"][:2]) * 60 + int(event["start"][3:]))
     today = date.fromisoformat((await host.state())["today"])
     lo, hi = (today + timedelta(days=1)).isoformat(), (today + timedelta(days=days)).isoformat()
-    warnings: list[str] = []
     ok, text = await host.call(agent, "find_free_time", {"duration_minutes": duration, "date_from": lo, "date_to": hi,
                                                          "exclude_event_id": event["id"], "limit": 6}, rid)
     if not ok:
@@ -273,30 +285,41 @@ async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str 
     slots = json.loads(text)
     if not slots:
         return {"ok": False, "error": f"未來 {days} 天你都找不到連續 {duration} 分鐘的空檔。"}
-    ok, text = await host.call(agent, "propose_reschedule", {"event_id": event["id"], "candidate_slots": slots}, rid)
+    if replace_id is None:
+        ok, text = await host.call(agent, "propose_reschedule", {"event_id": event["id"], "candidate_slots": slots}, rid)
+    else:
+        ok, text = await host.call("User", "save_reschedule_proposal", {
+            "event_id": event["id"], "expected_event": event, "slots": slots, "reason": reason,
+            "replace_id": replace_id, "replace_revision": replace_revision}, rid)
     if not ok:
         return {"ok": False, "error": text}
     proposal = json.loads(text)
     proposal["options"] = proposal["options"][:3]  # 給對方選 3 個就夠
-    names = event.get("participants") or []
+    proposal.setdefault("members", event.get("participants") or [])
+    proposal.setdefault("reason", reason)
+    host.audit.record(rid, agent, "coordinate_reschedule", "done",
+                      f"{event['title']}：{len(slots)} 個空檔、{len(proposal['options'])} 個方案",
+                      ms=(time.perf_counter() - started) * 1000)
+    return await reschedule_card(host, rid, proposal)
+
+
+async def reschedule_card(host: Any, rid: str, proposal: dict) -> dict[str, Any]:
+    """為已有固定編號的候選時段產生 LINE 草稿。"""
+    names = proposal["members"]
+    warnings: list[str] = []
     message = None
-    if names:
+    if names and proposal["options"] and not proposal.get("stale"):
         if host.has_server("group"):
-            ok, text = await host.call(agent, "draft_reschedule_message", {
-                "title": event["title"], "original": proposal["original"],
-                "options": [o["slot"] for o in proposal["options"]], "names": names, "reason": reason}, rid)
+            ok, text = await host.call("Coordinator", "draft_reschedule_message", {
+                "title": proposal["event"]["title"], "original": proposal["original"],
+                "options": [o["slot"] for o in proposal["options"]], "names": names, "reason": proposal["reason"]}, rid)
             if ok:
                 message = json.loads(text)
             else:
                 warnings.append(f"訊息草稿產生失敗：{text}")
         else:  # graceful degradation：group-server 無法使用時只給時段，不給訊息
             warnings.append("訊息服務（group-server）目前無法使用，請自己把下面的時段傳給大家。")
-    host.audit.record(rid, agent, "coordinate_reschedule", "done",
-                      f"{event['title']}：{len(slots)} 個空檔、{len(proposal['options'])} 個方案",
-                      ms=(time.perf_counter() - started) * 1000)
-    return {"ok": True, "event": {"id": event["id"], "title": event["title"]}, "members": names,
-            "original": proposal["original"], "options": proposal["options"], "message": message,
-            "warnings": warnings}
+    return {**proposal, "ok": True, "message": message, "warnings": warnings}
 
 
 def leaks_prompt(answer: str, system: str, window: int = 24) -> bool:

@@ -106,7 +106,7 @@ python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
 ├── task_planner/             System 2：MCP 架構
 │   ├── planner_web.py        Host：網頁 + 2 個 MCP Client + LLM 工具呼叫迴圈
 │   ├── agents.py             Guard、Auditor、Coordinator、工具範圍、稽核紀錄
-│   ├── planner_server_mcp.py MCP Server「Planner」：30 工具、6 資源、3 prompt
+│   ├── planner_server_mcp.py MCP Server「Planner」：36 個工具、5 個資源與 1 個資源範本、3 個提示詞
 │   ├── group_server_mcp.py   MCP Server「協調訊息」：2 工具、1 資源（不存資料）
 │   ├── planner_core.py       排程、監督（進度、沒做到、每週回顧）、檢查、優先政策、空檔、筆記搜尋
 │   ├── planner_ops.py        新增／修改／補排／試算／截圖驗證／改期方案

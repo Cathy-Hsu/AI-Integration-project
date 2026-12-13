@@ -404,6 +404,65 @@ class SimulateTest(unittest.TestCase):
             ops.propose_reschedule(d, "c", [{"date": day(3), "start_time": "18:00", "end_time": "20:00"}])
 
 
+class RescheduleRepliesTest(unittest.TestCase):
+    def setUp(self):
+        self.data = blank()
+        ops.add_event(self.data, "專題討論", date=day(2), start="18:00", end="19:00",
+                      participants=["阿哲", "小美", "小安"])
+        self.event = self.data["events"][0].copy()
+        self.slot = {"date": day(3), "start_time": "18:00", "end_time": "19:00"}
+        self.proposal = ops.save_reschedule_proposal(self.data, "e1", self.event, [self.slot])
+
+    def save_replies(self, replies, revision=0):
+        return ops.save_reschedule_replies(self.data, "e1", self.proposal["id"], revision, replies)
+
+    def apply_proposal(self, revision=1):
+        return ops.apply_reschedule(self.data, "e1", self.proposal["id"], revision, 1)
+
+    def test_requires_all_members_and_applies_once(self):
+        self.save_replies({"阿哲": [1], "小美": [1]})
+        with self.assertRaisesRegex(ValueError, "所有組員"):
+            self.apply_proposal()
+        self.assertEqual(self.data["events"][0], self.event)
+        self.save_replies({"阿哲": [1, 1], "小美": [1], "小安": []}, revision=1)
+        with self.assertRaisesRegex(ValueError, "所有組員"):
+            self.apply_proposal(revision=2)
+        self.save_replies({"阿哲": [1], "小美": [1], "小安": [1]}, revision=2)
+        self.apply_proposal(revision=3)
+        self.assertEqual(self.data["events"][0]["date"], day(3))
+        self.assertIsNone(ops.get_reschedule_proposal(self.data, "e1"))
+        with self.assertRaises(ValueError):
+            self.apply_proposal(revision=3)
+
+    def test_rejects_stale_slot_and_preserves_original_event(self):
+        self.save_replies({name: [1] for name in self.proposal["members"]})
+        ops.apply(self.data, "add_event", {"title": "補考", "kind": "exam", "date": day(3),
+                                          "start": "18:00", "end": "19:00"})
+        with self.assertRaisesRegex(ValueError, "占用"):
+            self.apply_proposal()
+        self.assertEqual(self.data["events"][0], self.event)
+        self.assertEqual(ops.get_reschedule_proposal(self.data, "e1")["revision"], 1)
+
+    def test_changes_require_current_proposal_and_event(self):
+        self.save_replies({"阿哲": [1]})
+        with self.assertRaises(ValueError):
+            self.save_replies({"小美": [1]})
+        with self.assertRaises(ValueError):
+            self.save_replies({"路人": [1]}, revision=1)
+        with self.assertRaises(ValueError):
+            ops.save_reschedule_proposal(self.data, "e1", self.event, [self.slot],
+                                         replace_id=self.proposal["id"])
+        ops.update_event(self.data, "e1", participants=["阿哲", "小美"])
+        self.assertTrue(ops.get_reschedule_proposal(self.data, "e1")["stale"])
+        with self.assertRaisesRegex(ValueError, "原行程已更新"):
+            self.save_replies({"阿哲": [1]}, revision=1)
+        current = self.data["events"][0]
+        new = ops.save_reschedule_proposal(self.data, "e1", current, [self.slot],
+                                           replace_id=self.proposal["id"], replace_revision=1)
+        self.assertNotEqual(new["id"], self.proposal["id"])
+        self.assertEqual(new["replies"], {})
+
+
 class ImportTest(unittest.TestCase):
     def test_validate_events(self):
         d = blank()

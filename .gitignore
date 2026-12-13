@@ -15,6 +15,7 @@ task_planner/planner_data.mine.json
 task_planner/planner_data.v1.json
 task_planner/group_data.json
 task_planner/audit_log.jsonl
+task_planner/ai_usage.sqlite3*
 docs/verification_tests/s2_eval_out.txt
 task_planner_s1/s1_log.jsonl
 *.log

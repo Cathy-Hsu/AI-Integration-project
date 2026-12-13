@@ -52,13 +52,28 @@ LLM 使用上一層 `.env` 的 `CLOUDFLARE_ACCOUNT_ID`、`CLOUDFLARE_API_TOKEN`�
 - 有截止日的目標依截止日先後分配，時數平均分散到截止前的每一週；每週目標每週補足設定時數
 - 優先放在「這個目標當天還沒排、當天排得最少」的日子，所以每天都有一點，不會全擠在週末
 - 排不完會在「今天」頁提醒，並說出還差幾小時、可以怎麼調整
+- **排好的盡量不動**：重排時，已經排好而且還合規則的時段留在原位，只挪被行程擋到、超出可讀書時間或用不到的時段；
+  這樣排會有目標排不完時，才改用完整重排
+- **挪動一定會說**：每次修改都比較前後的時段（`diff_sessions`），有挪動就跳出「原本 → 現在」，
+  存檔前的撞期檢查和 AI 的待確認卡片也會先列出來；不是你按的（例如過了一天自動重排）會出現在今天頁最上面
+
+### 什麼放行事曆、什麼放目標
+
+- **行事曆**：時間已經固定的事——上課、考試當天、跟別人約好的活動。Bloomly 會避開它們。
+- **目標**：要花幾小時準備、但還沒排時間的事——準備考試、寫報告、多益、每週運動。Bloomly 會分階段、找空檔排進去。
+- 例：「統計學期中考 12/21 10:10」放行事曆；「準備統計學期中考 Ch4–Ch8」放目標。新增考試時會問要不要順便建立準備的目標。
 
 ### 監督
 
 - **今天**：今天要讀的時段可以打勾，做完的時段會在行事曆上開一朵花
 - **沒做到**：過去 7 天沒打勾的時段會出現在最上面，可以〔補排〕（補到最近的空檔）、〔其實有做〕、〔不補了〕
-- **這週進度／週日回顧**：每個目標這週的目標時數與完成時數；落後時提供一鍵選項：補排、降低每週時數、延後截止日（考試類的目標日期改不了，不會建議延後）
-- **目標頁**：進度條、目前在哪個階段、照現在的計畫哪天能做完
+- **學習回顧 → 每週**：看各目標的計畫與完成時數；目前這週有落後時，可以補排、降低每週時數或延後可調整的截止日。
+- **目標頁**：進度條、目前在哪個階段、照現在的計畫哪天能做完；「編輯目標與階段」可以改每個階段的名稱、時數、日期，提早讀完的打勾
+- **在今天清單回報**：做完直接打勾。「部分完成」可填實際分鐘數與做到哪裡，過期時段也能從「待補回報」填同一份表單。設定頁的回報提醒預設 21:00，可另外開啟瀏覽器通知。
+  做了一部分只算實際分鐘數，剩下的和沒做的時數自動排到之後（沒做的從明天開始），並告訴你排到哪；
+  勾「這個階段讀完了」會把沒用到的時數扣掉，之後改排下一個階段（`report_session`）
+- **數據**：今天完成幾段、這週完成幾段與時數、完成率、連續幾天有讀，以及這週每天的長條圖
+- **學習回顧 → 每日／每週**：依實際打勾與回報計算（`get_report`）。可切換日期、複製或請 AI 加建議。
 
 ## 架構：2 個 MCP Server、6 個 Agent
 
@@ -74,7 +89,7 @@ planner_web.py  ← Host：Starlette + 2 個 MCP Client + Cloudflare LLM
    │   Importer（vision LLM＋規則）：讀截圖，只能呼叫 validate_events，不能寫入
    │  MCP (stdio)                         │  MCP (stdio)
 planner_server_mcp.py                group_server_mcp.py
-  30 工具、5 資源＋1 範本、3 prompt     協調訊息：2 工具、1 資源（不存任何人的資料）
+  36 工具、5 資源＋1 範本、3 prompt     協調訊息：2 工具、1 資源（不存任何人的資料）
    │                                     │
 planner_core.py / planner_ops.py     （不存資料）
   排程、監督、優先政策、空檔、試算、驗證
@@ -109,10 +124,11 @@ planner_core.py / planner_ops.py     （不存資料）
 別人的忙碌時段也沒人會更新。所以系統只相信**你自己的行事曆**；行程上的「一起參加的人」只是名字，
 用來判斷撞期時誰比較難改、訊息要稱呼誰。要改有別人的行程時，Coordinator 會：
 
-1. 用 `find_free_time` 從你的行事曆找出有空的時段
+1. 「今天」頁頂端的撞期卡會寫出應保留與調整的行程。點要調整的行程，Bloomly 就用 `find_free_time` 從你的行事曆找空檔，或開啟已保存的改期單。
 2. 用 `propose_reschedule` 逐一試算每個時段會不會產生新問題、要挪開幾段讀書時段，挑出 3 個方案
-3. 用 `draft_reschedule_message` 寫好「請回覆你可以的編號」的訊息；手機用分享選單、電腦自動複製，**AI 不會自己送出**
-4. 大家回覆後，把回覆貼回來，`tally_replies` 統計每個方案幾個人可以，一鍵改到最多人可以的時段
+3. 用 `draft_reschedule_message` 產生草稿，顯示在候選時段上方。手機點「分享到 LINE」後自行選群組並送出，電腦可複製訊息到 LINE。
+4. 在 LINE 收到回覆後，回改期單逐位勾選可出席的方案。勾「已回覆」且不選方案代表都不行。也可以貼上格式明確的回覆來預填，核對後按「儲存回覆」。
+5. 改期單與回覆會保存在目前的本機資料。所有組員都能出席同一方案時才能確認改期。按下確認後，Planner 會再檢查最新行程；原行程已變更或候選被占用時，需重新找時段。改期單在等待回覆時會保留原行程。
 
 訊息服務（group server）連不上時會自動降級：照樣給時段方案，只是不產生訊息草稿。
 
@@ -125,15 +141,16 @@ planner_core.py / planner_ops.py     （不存資料）
 | 對話太長忘記事情（Context loss） | 前幾輪對話只當背景；要記住的事用 `save_note`，每輪由 Memory 先查 |
 | 寫入結果和預期不同 | Auditor 寫入前試算、寫入後讀回比對，不一致就標成 mismatch |
 | 回覆洩漏系統指示 | 輸出檢查 `leaks_prompt`，發現就要求重答 |
-| 429／網路中斷 | LLM 呼叫失敗會退避重試 1、2、4 秒；分階段改用範本；訊息服務掛掉會降級 |
-| 帳號密碼與別人的資料 | 不串需要密碼的服務；不建立組員名單、不存別人的行程或忙碌時段，回覆統計完就丟（`group://privacy`） |
+| 429／網路中斷 | LLM 呼叫失敗會退避重試 1、2 秒；分階段改用範本；訊息服務掛掉會降級 |
+| AI 用量上限 | `security.py` 檢查請求來源、格式與大小，限制 AI 呼叫頻率與每日用量。每日計數保存在本機，跨日才歸零。超額時暫停 AI 功能，行事曆和排程仍可使用。 |
+| 組員回覆 | Group Server 處理草稿與回覆解析。Planner 只在本機的改期單保存組員姓名和可出席方案。 |
 
 ### MCP 介面
 
 | 類型 | 名稱 |
 |---|---|
-| 讀取工具 | `get_planner_state`、`get_today`、`get_calendar`、`get_event`、`list_goals`、`weekly_review`、`check_plan`、`resolve_conflicts`、`check_event`、`find_free_time`、`get_busy_times`、`simulate_change`、`propose_reschedule`、`propose_stages`、`validate_events`、`search_notes` |
-| 寫入工具 | `add_event`、`add_events`、`update_event`、`delete_event`、`add_goal`、`update_goal`、`delete_goal`、`set_goal_stages`、`mark_session`、`reschedule_missed`、`update_settings`、`save_note`、`delete_note`、`switch_dataset`（只有設定頁能用） |
+| 讀取工具 | `get_planner_state`、`get_today`、`get_calendar`、`get_event`、`list_goals`、`weekly_review`、`check_plan`、`resolve_conflicts`、`check_event`、`find_free_time`、`get_busy_times`、`simulate_change`、`propose_reschedule`、`propose_stages`、`validate_events`、`search_notes`、`get_report` |
+| 寫入工具 | `add_event`、`add_events`、`update_event`、`delete_event`、`add_goal`、`update_goal`、`delete_goal`、`set_goal_stages`、`mark_session`、`report_session`、`reschedule_missed`、`update_settings`、`save_note`、`delete_note`、`switch_dataset`（只有設定頁能用） |
 | Resources | `planner://calendar`、`planner://goals`、`planner://today`、`planner://policy`、`planner://notes`、`planner://week/{week_start}` |
 | Prompts | `goal_stages`（分階段）、`read_calendar_image`（讀截圖）、`planner_agent`（Planner 系統提示） |
 | 訊息 Server 工具 | `draft_reschedule_message`、`tally_replies` |
@@ -145,9 +162,11 @@ planner_core.py / planner_ops.py     （不存資料）
 .\.venv_mcp\Scripts\python.exe -m unittest discover -s task_planner\tests -v
 ```
 
-不需要網路或金鑰，共 64 個測試：排程規則、分階段、範圍解析與時數估算、存檔前撞期檢查、回覆統計、沒做到與補排、每週回顧（考試不建議延後）、撞期政策、空檔搜尋、
+不需要網路或金鑰，共 95 個測試：排程規則、分階段、範圍解析與時數估算、存檔前撞期檢查、回覆統計、沒做到與補排、每週回顧（考試不建議延後）、撞期政策、空檔搜尋、
 試算、截圖匯入驗證、記憶搜尋、Guard 意圖分類、Auditor 驗證、MCP 介面與展示資料，
 以及 500 個隨機情境的排程性質測試（不超過每日上限、不排到過去、不跟行程重疊、截止前完成、排不完一定會警告）。
+v3 新增（`test_v3.py`、`test_host.py`）：排程不亂動、挪動會說出挪到哪、晚上回報（一部分／沒做／階段提早完成）、數據與日報週報、
+150 組「一連串隨機修改」後的排程性質測試，以及防濫用（每日次數與 token、每分鐘、爆量冷卻、擋其他網站的請求）。
 真的呼叫 LLM 的驗證腳本在 `docs/verification_tests/s2_eval.py`，結果記在根目錄的 `VERIFICATION_LOG.md`。
 
 ## 介面

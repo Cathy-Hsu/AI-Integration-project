@@ -9,13 +9,16 @@ from __future__ import annotations
 import copy
 from datetime import date, timedelta
 from typing import Any
+from uuid import uuid4
 
 import planner_core as core
 
 MAX_PARTICIPANTS = 10
 MAX_IMPORT = 60
 WRITE_ACTIONS = ("add_event", "add_events", "update_event", "delete_event", "add_goal", "update_goal",
-                 "delete_goal", "set_goal_stages", "mark_session", "reschedule_missed", "update_settings")
+                 "delete_goal", "set_goal_stages", "mark_session", "report_session", "reschedule_missed",
+                 "update_settings")
+SESSION_NOTE_MAX = 200
 
 
 # ---------- 查詢 ----------
@@ -53,8 +56,15 @@ def analyse(data: dict) -> list[dict]:
     return core.run_checks(data)
 
 
-def replan(data: dict) -> dict:
-    return core.plan_sessions(data)
+def replan(data: dict, cause: str = "") -> dict:
+    """重排並記下這次讀書時段的變動（data["changes"]），讓畫面和回覆都能說出「挪到哪裡」。"""
+    before = [dict(s) for s in data["sessions"]]
+    plan = core.plan_sessions(data)
+    ch = core.diff_sessions(before, data["sessions"], data["goals"], today(data))
+    if ch["moves"] or ch["added"] or ch["removed"]:
+        seq = int((data.get("changes") or {}).get("seq", 0)) + 1
+        data["changes"] = {"seq": seq, "cause": cause, "on": today(data).isoformat(), **ch}
+    return plan
 
 
 # ---------- 驗證 ----------
@@ -189,6 +199,7 @@ def update_event(data: dict, event_id: str, title: str | None = None, kind: str 
 def delete_event(data: dict, event_id: str) -> str:
     e = find_event(data, event_id)
     data["events"].remove(e)
+    data.get("reschedule_proposals", {}).pop(e["id"], None)
     return f"已從行事曆刪除「{e['title']}」。"
 
 
@@ -209,8 +220,10 @@ def _stages(raw: Any, goal: dict, start: date, history: list[dict] | None = None
             st, en = core.parse_date(s["start"]).isoformat(), core.parse_date(s["end"]).isoformat()
             if en < st:
                 raise ValueError(f"階段「{s.get('title')}」的結束日早於開始日。")
+            if goal.get("due") and en >= goal["due"]:
+                raise ValueError(f"階段「{s.get('title')}」要在截止日 {core.md(goal['due'])} 之前結束。")
             out.append({"title": _title(s.get("title"), 30), "start": st, "end": en,
-                        "hours": _hours(s.get("hours") or 1, 0.5, 300)})
+                        "hours": _hours(s.get("hours") or 1, 0.5, 300), "done": bool(s.get("done"))})
         out.sort(key=lambda s: s["start"])
         return out
     return core.propose_stages(goal["title"], "deadline", goal["due"], goal["total_hours"], start, raw, goal.get("kind"))
@@ -337,19 +350,37 @@ def delete_goal(data: dict, goal_id: str) -> str:
 def record_history(data: dict, g: dict) -> None:
     """目標完成時記下「範圍幾個單元、實際讀了幾小時」，之後估時數就用自己的速度。"""
     units = len(core.parse_scope(g.get("scope", "")))
-    hours = sum(core.session_hours(s) for s in data["sessions"] if s["goal_id"] == g["id"] and s["status"] == "done")
+    hours = sum(core.credit(s) for s in data["sessions"] if s["goal_id"] == g["id"])
     if units and hours:
         data.setdefault("history", []).append({"title": g["title"], "kind": g.get("kind", "other"), "units": units,
                                                "hours": round(hours, 1), "date": today(data).isoformat()})
         data["history"] = data["history"][-50:]
 
 
-def set_goal_stages(data: dict, goal_id: str, stages: list[Any]) -> str:
+def set_goal_stages(data: dict, goal_id: str, stages: list[Any], sync_total: bool = False) -> str:
+    """重新設定階段。sync_total=True（在編輯畫面直接改階段時）：總時數＝已完成＋各階段剩下的時數。"""
     g = find_goal(data, goal_id)
     if g["type"] == "weekly":
         raise ValueError("每週目標不分階段。")
     g["stages"] = _stages(stages, g, today(data), data.get("history"))
+    if sync_total:
+        g["total_hours"] = _hours(max(0.5, sum(s["hours"] for s in g["stages"])), 0.5, 300, "total_hours")
     return f"「{g['title']}」分成 {len(g['stages'])} 個階段：" + "→".join(s["title"] for s in g["stages"]) + "。"
+
+
+def finish_stage(data: dict, g: dict, title: str) -> str:
+    """階段提早做完：標成完成，沒用到的時數從總時數扣掉，之後的時段改排下一個階段。"""
+    stage = next((x for x in g.get("stages") or [] if x["title"] == title), None)
+    if not stage or stage.get("done"):
+        return ""
+    stage["done"] = True
+    spent = sum(core.credit(s) for s in data["sessions"] if s["goal_id"] == g["id"] and s.get("stage") == title)
+    saved = core.round_half(max(0.0, stage["hours"] - spent)) if spent else 0.0
+    if saved >= 0.5:
+        stage["hours"] = max(0.5, stage["hours"] - saved)
+        g["total_hours"] = max(0.5, float(g["total_hours"]) - saved)
+        return f"「{title}」提早完成，省下 {saved:g} 小時，總時數改成 {g['total_hours']:g} 小時"
+    return f"「{title}」完成了"
 
 
 # ---------- 讀書時段 ----------
@@ -370,6 +401,44 @@ def mark_session(data: dict, session_id: str, status: str = "done") -> str:
     g = next(x for x in data["goals"] if x["id"] == s["goal_id"])
     word = {"done": "做完了 ✿", "planned": "改回還沒做", "skipped": "略過（不補）"}[status]
     return f"「{g['title']}」{core.md(s['date'])} {s['start']} 這段{word}。"
+
+
+def report_session(data: dict, session_id: str, status: str, minutes: int | None = None, note: str = "",
+                   stage_done: bool = False) -> str:
+    """晚上回報一段讀書：done（做完）、partial（做了一部分，minutes 是實際分鐘數）、missed（沒做）。
+    note 寫做到哪（例如「Ch5 讀到 5.3」）；stage_done=True 表示這段的階段已經全部讀完。
+    沒做完的時數不用另外補排：重排時會自動把剩下的時數放進之後的空檔，並回報挪到哪裡。"""
+    if status not in ("done", "partial", "missed"):
+        raise ValueError("status 必須是 done（做完）、partial（做了一部分）或 missed（沒做）")
+    s = find_session(data, session_id)
+    if s["date"] > today(data).isoformat():
+        raise ValueError("還沒到的時段不能回報。")
+    if s["status"] not in ("planned", "done", "partial", "missed"):
+        raise ValueError("這段已經補排或略過了，不能再回報。")
+    length = core.minutes(s["end"]) - core.minutes(s["start"])
+    if status == "partial":
+        try:
+            m = int(minutes or 0)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("minutes 需是分鐘數") from exc
+        if not 5 <= m < length:
+            raise ValueError(f"做了一部分的話，分鐘數要介於 5 到 {length - 1} 之間；做滿就選「做完」。")
+    s["status"], s["pinned"] = status, True
+    s.pop("done_minutes", None)
+    if status == "partial":
+        s["done_minutes"] = m
+    if status in ("done", "partial"):
+        s["done_at"] = today(data).isoformat()
+    else:
+        s.pop("done_at", None)
+    note = " ".join(str(note or "").split())[:SESSION_NOTE_MAX]
+    if note:
+        s["note"] = note
+    g = next(x for x in data["goals"] if x["id"] == s["goal_id"])
+    extra = finish_stage(data, g, s.get("stage") or "") if stage_done and status != "missed" else ""
+    word = {"done": "做完了 ✿", "partial": f"做了 {s.get('done_minutes')} 分鐘", "missed": "沒做到"}[status]
+    tail = "，剩下的時數會排到之後的空檔" if status != "done" else ""
+    return f"「{g['title']}」{core.md(s['date'])} {s['start']} 這段{word}{tail}" + (f"；{extra}" if extra else "") + "。"
 
 
 def reschedule_missed(data: dict, session_id: str = "", goal_id: str = "") -> str:
@@ -408,8 +477,11 @@ def reschedule_missed(data: dict, session_id: str = "", goal_id: str = "") -> st
 def update_settings(data: dict, weekday_hours: float | None = None, weekend_hours: float | None = None,
                     max_goal_hours_per_day: float | None = None, session_minutes: int | None = None,
                     weekday_window: list[str] | None = None, weekend_window: list[str] | None = None,
-                    blocked_dates: list[str] | None = None, today: str | None = None) -> str:
+                    blocked_dates: list[str] | None = None, today: str | None = None,
+                    checkin_time: str | None = None) -> str:
     s = data["settings"]
+    if checkin_time is not None:
+        s["checkin_time"] = core.check_time(checkin_time)
     if weekday_hours is not None:
         s["weekday_hours"] = _hours(weekday_hours, 0, 16, "weekday_hours")
     if weekend_hours is not None:
@@ -436,6 +508,7 @@ def update_settings(data: dict, weekday_hours: float | None = None, weekend_hour
 ACTIONS = {"add_event": add_event, "add_events": add_events, "update_event": update_event,
            "delete_event": delete_event, "add_goal": add_goal, "update_goal": update_goal,
            "delete_goal": delete_goal, "set_goal_stages": set_goal_stages, "mark_session": mark_session,
+           "report_session": report_session,
            "reschedule_missed": reschedule_missed, "update_settings": update_settings}
 
 
@@ -448,7 +521,15 @@ def apply(data: dict, action: str, args: dict[str, Any]) -> str:
         message = ACTIONS[action](data, **args)
     except TypeError as exc:
         raise ValueError(f"{action} 的參數有誤：{exc}") from exc
-    replan(data)
+    seq = (data.get("changes") or {}).get("seq")
+    replan(data, cause=action)
+    ch = data.get("changes") or {}
+    if ch.get("seq") != seq:  # 這次操作讓讀書時段變了：直接寫進回覆，不會默默挪走
+        ch["message"] = message
+        focus = args.get("goal_id") or (data["goals"][-1]["id"] if action == "add_goal" else None)
+        text = core.describe_changes(ch, focus_goal=focus)
+        if text:
+            message += f"\n讀書時段調整：{text}。"
     return message
 
 
@@ -479,8 +560,10 @@ def simulate(data: dict, action: str, args: dict[str, Any]) -> dict[str, Any]:
     fb, fa = future(data), future(trial)
     errors = [i for i in new if i["level"] == "error"]
     verdict = "ok" if not new else "worse" if errors else "warn"
+    ch = core.diff_sessions(data["sessions"], trial["sessions"], trial["goals"], today(trial))
     return {"valid": True, "message": message, "verdict": verdict, "new_issues": new, "resolved_issues": resolved,
-            "sessions_added": len(fa - fb), "sessions_removed": len(fb - fa)}
+            "sessions_added": len(fa - fb), "sessions_removed": len(fb - fa), "moves": ch["moves"],
+            "added": ch["added"], "removed": ch["removed"]}
 
 
 # ---------- 存檔前檢查（新增／修改行程的當下就告訴使用者撞到什麼） ----------
@@ -529,7 +612,9 @@ def check_event(data: dict, event: dict, event_id: str = "") -> dict[str, Any]:
         busy = core.busy_intervals(data, start, start + timedelta(days=13), event_id or None)
         slots = core.find_free_slots(busy, dur, start, start + timedelta(days=13), "09:00", "22:00",
                                      limit=3, weekday_earliest="18:00")
-    return {"valid": True, "conflicts": conflicts, "sessions_moved": sim["sessions_removed"], "slots": slots}
+    others = [m for m in sim["moves"]]  # 存檔前就告訴使用者：哪幾段讀書時間會挪到哪裡
+    return {"valid": True, "conflicts": conflicts, "sessions_moved": len(others) + len(sim["removed"]),
+            "moves": others, "removed": sim["removed"], "slots": slots}
 
 
 # ---------- 匯入驗證（截圖辨識結果先過這裡，再給使用者確認） ----------
@@ -587,10 +672,104 @@ def propose_reschedule(data: dict, event_id: str, candidates: list[dict]) -> dic
                         "apply": {"tool": "update_event", "args": args},
                         "new_issues": [i["message"] for i in sim["new_issues"]],
                         "resolved": [i["message"] for i in sim["resolved_issues"]],
-                        "sessions_moved": sim["sessions_removed"]})
+                        "sessions_moved": len(sim["moves"]) + len(sim["removed"]),
+                        "moves": sim["moves"], "removed": sim["removed"]})
     options.sort(key=lambda o: (len(o["new_issues"]), -len(o["resolved"]), o["sessions_moved"]))
     return {"event": {"id": e["id"], "title": e["title"], "participants": e.get("participants", [])},
             "original": original, "options": options[:5]}
+
+
+def get_reschedule_proposal(data: dict, event_id: str) -> dict | None:
+    event = find_event(data, event_id)
+    proposal = data.get("reschedule_proposals", {}).get(event["id"])
+    if proposal is None:
+        return None
+    public = {k: v for k, v in proposal.items() if k != "source"}
+    return {**public, "stale": proposal["source"] != event}
+
+
+def save_reschedule_proposal(data: dict, event_id: str, expected_event: dict, slots: list[dict],
+                             reason: str = "", replace_id: str = "", replace_revision: int = 0) -> dict:
+    event = find_event(data, event_id)
+    if event != expected_event:
+        raise ValueError("原行程已更新，請重新開啟改期協調。")
+    if event["kind"] != "event":
+        raise ValueError("固定的課或考試不能用改期協調移動。")
+    current = get_reschedule_proposal(data, event["id"])
+    if ((current or {}).get("id", "") != replace_id
+            or (current or {}).get("revision", 0) != replace_revision):
+        raise ValueError("改期單已更新，請重新開啟後再建立新方案。")
+    original = {"date": event["date"], "start_time": event["start"], "end_time": event["end"]}
+    candidates = []
+    for slot in slots[:10]:
+        if slot == original or slot in candidates:
+            continue
+        try:
+            _check_reschedule_slot(data, event, slot)
+        except (KeyError, ValueError):
+            continue
+        candidates.append(slot)
+    if not candidates:
+        raise ValueError("沒有可用的新時段，請重新尋找。")
+    suggested = propose_reschedule(data, event["id"], candidates)
+    proposal = {"id": uuid4().hex, "revision": 0, "source": copy.deepcopy(event),
+                "event": suggested["event"], "members": list(dict.fromkeys(event.get("participants") or [])),
+                "original": original, "options": suggested["options"][:3], "reason": reason.strip()[:60],
+                "replies": {}}
+    data.setdefault("reschedule_proposals", {})[event["id"]] = proposal
+    return {k: v for k, v in proposal.items() if k != "source"}
+
+
+def _current_proposal(data: dict, event_id: str, proposal_id: str, revision: int) -> dict:
+    proposal = data.get("reschedule_proposals", {}).get(event_id)
+    if not proposal or proposal["id"] != proposal_id or proposal["revision"] != revision:
+        raise ValueError("改期單已變更或已套用，請重新開啟後確認。")
+    if proposal["source"] != find_event(data, event_id):
+        raise ValueError("原行程已更新，請重新找候選時段並向組員確認。")
+    return proposal
+
+
+def save_reschedule_replies(data: dict, event_id: str, proposal_id: str,
+                            revision: int, replies: dict[str, list[int]]) -> dict:
+    proposal = _current_proposal(data, event_id, proposal_id, revision)
+    if set(replies) - set(proposal["members"]):
+        raise ValueError("回覆中有不在這張改期單的參與者。")
+    for options in replies.values():
+        if not isinstance(options, list) or any(type(n) is not int or not 1 <= n <= len(proposal["options"])
+                                                for n in options):
+            raise ValueError("回覆含有無效的方案編號。")
+    proposal["replies"] = {name: sorted(set(options)) for name, options in replies.items()}
+    proposal["revision"] += 1
+    return {k: v for k, v in proposal.items() if k != "source"}
+
+
+def _check_reschedule_slot(data: dict, event: dict, slot: dict) -> None:
+    day = core.parse_date(slot["date"])
+    start = core.minutes(core.check_time(slot["start_time"]))
+    end = core.minutes(core.check_time(slot["end_time"]))
+    duration = core.minutes(event["end"]) - core.minutes(event["start"])
+    if end - start != duration:
+        raise ValueError("候選時段的長度與原行程不符。")
+    current_day = today(data)
+    now = core.now_minute(data["settings"])
+    if day < current_day or (day == current_day and now is not None and start <= now):
+        raise ValueError("這個時段已經過了，請重新選時間。")
+    if any(lo < end and start < hi for lo, hi in core.day_busy(data, day, event["id"])):
+        raise ValueError("這個時段現在已被占用，請重新找候選時段。")
+
+
+def apply_reschedule(data: dict, event_id: str, proposal_id: str, revision: int, option: int) -> str:
+    proposal = _current_proposal(data, event_id, proposal_id, revision)
+    if not 1 <= option <= len(proposal["options"]):
+        raise ValueError("找不到這個改期方案。")
+    if any(option not in proposal["replies"].get(name, []) for name in proposal["members"]):
+        raise ValueError("這個時段還沒有所有組員確認可以出席。")
+    slot = proposal["options"][option - 1]["slot"]
+    _check_reschedule_slot(data, proposal["source"], slot)
+    message = apply(data, "update_event", {"event_id": event_id, "date": slot["date"],
+                                           "start": slot["start_time"], "end": slot["end_time"]})
+    del data["reschedule_proposals"][event_id]
+    return message
 
 
 def conflict_report(data: dict) -> list[dict]:
