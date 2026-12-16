@@ -1,6 +1,7 @@
 """雲端模式測試（Supabase 都用 mock，不連網）：每人一份資料、新帳號不放展示資料、登入才能用、
 token 過期自動換新、一般帳號看不到稽核紀錄、部署網域白名單、稽核紀錄送到 Supabase。"""
 import asyncio
+import json
 import os
 import sys
 import tempfile
@@ -8,6 +9,8 @@ import unittest
 from contextlib import asynccontextmanager
 from pathlib import Path
 from unittest import mock
+
+import httpx
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -235,6 +238,60 @@ class CloudHttpTest(unittest.TestCase):
                 side_effect=cloud.AuthError("Email 或密碼不正確。"))):
             r = c.post("/api/auth/login", json={"email": "a@b.co", "password": "wrongpass"})
         self.assertEqual(r.json()["result"], "Email 或密碼不正確。")
+
+    def test_password_change_requires_login_and_valid_input(self):
+        from test_planner import blank
+        c = self.client(blank())
+        path = "/api/auth/change-password"
+        passwords = {"current_password": "old-password", "new_password": "new-password"}
+        with mock.patch.object(cloud, "change_password", new_callable=mock.AsyncMock) as change:
+            self.assertEqual(c.post(path, json=passwords).status_code, 401)
+            c.cookies.set(planner_web.COOKIE_AT, "old-token")
+            with mock.patch.object(cloud, "get_user", mock.AsyncMock(return_value=USER)):
+                for body in ([], {**passwords, "new_password": "short"},
+                             {**passwords, "new_password": passwords["current_password"]}):
+                    with self.subTest(body=body):
+                        self.assertEqual(c.post(path, json=body).status_code, 400)
+            change.assert_not_awaited()
+
+    def test_password_change_reauthenticates_and_updates_only_the_logged_in_account(self):
+        from test_planner import blank
+        c = self.client(blank())
+        c.cookies.set(planner_web.COOKIE_AT, "old-token", domain="127.0.0.1")
+        config = ("https://example.test", "public-key", "admin-secret")
+        passwords = {"current_password": "old-password", "new_password": "new-password"}
+        credentials_valid = False
+
+        def supabase(request):
+            body = json.loads(request.content)
+            if request.method == "POST":
+                self.assertEqual(request.url.path, "/auth/v1/token")
+                self.assertEqual(body, {"email": USER["email"], "password": "old-password"})
+                if not credentials_valid:
+                    return httpx.Response(400, json={"error_code": "invalid_credentials"})
+                return httpx.Response(200, json={"access_token": "fresh-token", "refresh_token": "fresh-refresh",
+                                                 "user": {"id": USER["id"]}})
+            self.assertTrue(credentials_valid)
+            self.assertEqual((request.method, request.url.path), ("PUT", "/auth/v1/user"))
+            self.assertEqual(request.headers["authorization"], "Bearer fresh-token")
+            self.assertEqual(request.headers["apikey"], "public-key")
+            self.assertEqual(body, {"current_password": "old-password", "password": "new-password"})
+            return httpx.Response(200, json={"id": USER["id"]})
+
+        async_client = httpx.AsyncClient
+        with (mock.patch.object(cloud, "config", return_value=config),
+              mock.patch.object(cloud, "get_user", mock.AsyncMock(return_value=USER)),
+              mock.patch.object(cloud.httpx, "AsyncClient", side_effect=lambda **kwargs:
+                                async_client(transport=httpx.MockTransport(supabase), **kwargs))):
+            result = c.post("/api/auth/change-password", json=passwords)
+            self.assertEqual(result.status_code, 400)
+            self.assertIn("不正確", result.json()["result"])
+            credentials_valid = True
+            result = c.post("/api/auth/change-password", json={**passwords, "email": "other@example.com"})
+        self.assertEqual(result.json(), {"ok": True})
+        self.assertEqual(c.cookies.get(planner_web.COOKIE_AT), "fresh-token")
+        self.assertIn("HttpOnly", result.headers["set-cookie"])
+        self.assertEqual(planner_web.app.state.pool.users, [])
 
     def test_usage_survives_restart_via_supabase(self):
         """全站與每人的用量存在 ai_usage 表：重開機（新的 UsageStore）讀回今天的數字後，額度一樣有效。"""

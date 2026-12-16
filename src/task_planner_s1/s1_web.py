@@ -8,7 +8,7 @@ Whatever JSON the model returns is used as-is (dates, hours and conflicts are ne
 exactly what the mid-term flaw diagnosis examines. Compare with ../task_planner (System 2, MCP).
 Every call is appended to s1_log.jsonl as raw material for the AI Verification Log.
 
-Run:  .venv_mcp\\Scripts\\python.exe task_planner_s1\\s1_web.py   ->  http://127.0.0.1:8001
+Run:  .venv_mcp\\Scripts\\python.exe src\\task_planner_s1\\s1_web.py   ->  http://127.0.0.1:8001
 """
 from __future__ import annotations
 
@@ -32,7 +32,7 @@ from starlette.routing import Route
 
 ROOT = Path(__file__).resolve().parent
 # override：自動重新載入時沿用的是舊環境變數，要蓋掉才看得到改過的 .env（例如切換 LLM_PROVIDER）
-load_dotenv(ROOT.parent / ".env", override=True)
+load_dotenv(ROOT.parents[1] / ".env", override=True)  # 專案根目錄的 .env
 load_dotenv(ROOT / ".env", override=True)
 MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 VISION_MODEL = os.getenv("CLOUDFLARE_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct")

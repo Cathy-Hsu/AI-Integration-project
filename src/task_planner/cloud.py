@@ -14,6 +14,7 @@ import asyncio
 import hashlib
 import os
 import time
+from contextlib import suppress
 from datetime import datetime, timezone
 from typing import Any
 
@@ -213,6 +214,10 @@ def _friendly(r: httpx.Response) -> str:
     text = str(body.get("msg") or body.get("error_description") or body.get("message") or "")
     if "invalid_credentials" in code or "Invalid login" in text:
         return "Email 或密碼不正確。"
+    if code == "current_password_mismatch":
+        return "目前的密碼不正確。"
+    if code == "same_password":
+        return "新密碼必須和目前的密碼不同。"
     if "email_not_confirmed" in code:
         return "這個帳號還沒完成 Email 驗證。"
     if "user_already_exists" in code or "already registered" in text:
@@ -243,6 +248,27 @@ async def sign_in(email: str, password: str) -> dict[str, Any]:
 async def sign_up(email: str, password: str) -> dict[str, Any]:
     """如果 Supabase 開著「Confirm email」，回傳不會有 access_token（要先去信箱點連結）。"""
     return await _auth_post("signup", {"email": email, "password": password})
+
+
+async def change_password(user: dict[str, Any], current_password: str, new_password: str) -> dict[str, Any]:
+    """用現有密碼重新驗證同一個帳號，再用新的登入工作階段更新密碼。"""
+    session = await sign_in(user["email"], current_password)
+    token = session.get("access_token")
+    if not token:
+        raise AuthError("無法驗證目前的密碼，請重新登入後再試。")
+    try:
+        if (session.get("user") or {}).get("id") != user["id"]:
+            raise AuthError("無法確認帳號，請重新登入後再試。")
+        async with httpx.AsyncClient(timeout=TIMEOUT) as client:
+            response = await client.put(f"{config()[0]}/auth/v1/user", headers=_auth_headers(token),
+                                        json={"current_password": current_password, "password": new_password})
+        if response.status_code >= 400:
+            raise AuthError(_friendly(response))
+    except (AuthError, httpx.HTTPError):
+        with suppress(AuthError, httpx.HTTPError):
+            await _auth_post("logout?scope=local", {}, token=token)
+        raise
+    return session
 
 
 async def refresh(refresh_token: str) -> dict[str, Any]:

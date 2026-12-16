@@ -355,9 +355,41 @@ class AuditLog:
 
 # ---------- Coordinator：跨兩個 MCP server 的改期協調 ----------
 
+MEAL_WINDOWS = {"breakfast": ("07:00", "10:00"), "lunch": ("11:00", "14:00"), "dinner": ("17:00", "20:00")}
+LEGACY_RESCHEDULE_WINDOWS = {"any": (), "lunch": ("lunch",), "dinner": ("dinner",), "meals": ("lunch", "dinner")}
+
+
+def reschedule_slots(state: dict, event_id: str, original: dict, duration: int, lo: date, hi: date,
+                     meals: tuple[str, ...]) -> list[dict]:
+    busy = core.busy_intervals(state, lo, hi, event_id)
+    if meals:
+        slots = [slot for meal in meals for slot in
+                 core.find_free_slots(busy, duration, lo, hi, *MEAL_WINDOWS[meal],
+                                      limit=6 // len(meals), skip_slot=original)]
+        return sorted(slots, key=lambda slot: (slot["date"], slot["start_time"]))
+
+    # 優先看看接近原本時間的空檔，另外留一些其他時段給使用者挑。
+    first, last = 7 * 60, 22 * 60
+    start = core.minutes(original["start_time"])
+    same_time = core.find_free_slots(busy, duration, lo, hi,
+                                     core.hhmm(max(first, start)), core.hhmm(min(last, start + duration)),
+                                     limit=2, skip_slot=original)
+    nearby = core.find_free_slots(busy, duration, lo, hi,
+                                  core.hhmm(max(first, start - 60)),
+                                  core.hhmm(min(last, start + 60 + duration)),
+                                  limit=3, skip_slot=original)
+    preferred = (same_time + [slot for slot in nearby if slot not in same_time])[:3]
+    broad = core.find_free_slots(busy, duration, lo, hi, core.hhmm(first), core.hhmm(last),
+                                 limit=8, skip_slot=original)
+    return (preferred + [slot for slot in broad if slot not in preferred])[:5]
+
+
 async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str = "", days: int = 14,
-                                replace_id: str | None = None, replace_revision: int = 0) -> dict[str, Any]:
-    """找出使用者的空檔並試算。只有使用者從改期介面建立提案時才提供 replace_id。"""
+                                replace_id: str | None = None, replace_revision: int = 0,
+                                time_windows: tuple[str, ...] | None = None, preview: bool = False,
+                                selected_slots: list[dict] | None = None,
+                                expected_original: dict | None = None) -> dict[str, Any]:
+    """找空檔、預覽試算，或儲存使用者選定的時段。"""
     agent = "Coordinator"
     started = time.perf_counter()
     ok, text = await host.call(agent, "get_event", {"event_id": event_id}, rid)
@@ -366,17 +398,29 @@ async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str 
     event = json.loads(text)
     if event["kind"] != "event" or not event.get("date") or event.get("all_day"):
         return {"ok": False, "error": "固定的課或考試不能用改期協調移動。"}
-    duration = (int(event["end"][:2]) * 60 + int(event["end"][3:])) - (int(event["start"][:2]) * 60 + int(event["start"][3:]))
-    today = date.fromisoformat((await host.state())["today"])
-    lo, hi = (today + timedelta(days=1)).isoformat(), (today + timedelta(days=days)).isoformat()
-    ok, text = await host.call(agent, "find_free_time", {"duration_minutes": duration, "date_from": lo, "date_to": hi,
-                                                         "exclude_event_id": event["id"], "limit": 6}, rid)
-    if not ok:
-        return {"ok": False, "error": text}
-    slots = json.loads(text)
+    original = {"date": event["date"], "start_time": event["start"], "end_time": event["end"]}
+    if selected_slots is not None and expected_original != original:
+        return {"ok": False, "error": "原行程的時間已變更，請重新開啟改期協調。"}
+    duration = core.minutes(event["end"]) - core.minutes(event["start"])
+    state = await host.state()
+    today = date.fromisoformat(state["today"])
+    lo, hi = today + timedelta(days=1), today + timedelta(days=days)
+    if time_windows is not None:
+        slots = reschedule_slots(state, event["id"], original, duration, lo, hi, time_windows)
+    else:
+        ok, text = await host.call(agent, "find_free_time", {"duration_minutes": duration, "date_from": lo.isoformat(),
+                                                             "date_to": hi.isoformat(), "exclude_event_id": event["id"],
+                                                             "limit": 6}, rid)
+        if not ok:
+            return {"ok": False, "error": text}
+        slots = json.loads(text)
     if not slots:
-        return {"ok": False, "error": f"未來 {days} 天你都找不到連續 {duration} 分鐘的空檔。"}
-    if replace_id is None:
+        return {"ok": False, "no_slots": True, "error": f"未來 {days} 天在所選範圍內找不到連續 {duration} 分鐘的空檔。"}
+    if selected_slots is not None:
+        if any(slot not in slots for slot in selected_slots):
+            return {"ok": False, "error": "勾選的時段已變更，請重新搜尋。"}
+        slots = selected_slots
+    if replace_id is None or preview:
         ok, text = await host.call(agent, "propose_reschedule", {"event_id": event["id"], "candidate_slots": slots}, rid)
     else:
         ok, text = await host.call("User", "save_reschedule_proposal", {
@@ -385,13 +429,22 @@ async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str 
     if not ok:
         return {"ok": False, "error": text}
     proposal = json.loads(text)
+    if preview:
+        if not proposal["options"]:
+            return {"ok": False, "no_slots": True, "error": "在所選範圍內找不到可以改約的時段。"}
+        return {**proposal, "ok": True}
     proposal["options"] = proposal["options"][:3]  # 給對方選 3 個就夠
     proposal.setdefault("members", event.get("participants") or [])
     proposal.setdefault("reason", reason)
     host.audit.record(rid, agent, "coordinate_reschedule", "done",
                       f"{event['title']}：{len(slots)} 個空檔、{len(proposal['options'])} 個方案",
                       ms=(time.perf_counter() - started) * 1000)
-    return await reschedule_card(host, rid, proposal)
+    card = await reschedule_card(host, rid, proposal)
+    if selected_slots is not None:
+        card["time_windows"] = list(time_windows or ())
+        if len(card["options"]) < len(selected_slots):
+            card["warnings"].append("有些勾選的時段剛被占用，草稿只保留仍可用的時段。")
+    return card
 
 
 async def reschedule_card(host: Any, rid: str, proposal: dict) -> dict[str, Any]:
@@ -399,6 +452,7 @@ async def reschedule_card(host: Any, rid: str, proposal: dict) -> dict[str, Any]
     names = proposal["members"]
     warnings: list[str] = []
     message = None
+    line_option_groups = []
     if names and proposal["options"] and not proposal.get("stale"):
         if host.has_server("group"):
             ok, text = await host.call("Coordinator", "draft_reschedule_message", {
@@ -406,11 +460,13 @@ async def reschedule_card(host: Any, rid: str, proposal: dict) -> dict[str, Any]
                 "options": [o["slot"] for o in proposal["options"]], "names": names, "reason": proposal["reason"]}, rid)
             if ok:
                 message = json.loads(text)
+                line_option_groups = core.reschedule_option_groups([o["slot"] for o in proposal["options"]])
             else:
                 warnings.append(f"訊息草稿產生失敗：{text}")
         else:  # graceful degradation：group-server 無法使用時只給時段，不給訊息
             warnings.append("訊息服務（group-server）目前無法使用，請自己把下面的時段傳給大家。")
-    return {**proposal, "ok": True, "message": message, "warnings": warnings}
+    return {**proposal, "ok": True, "message": message, "warnings": warnings,
+            "line_option_groups": line_option_groups}
 
 
 def leaks_prompt(answer: str, system: str, window: int = 24) -> bool:

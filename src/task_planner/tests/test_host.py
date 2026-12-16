@@ -9,6 +9,7 @@ from contextlib import asynccontextmanager, closing
 from datetime import date
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import httpx
 from openai import RateLimitError
@@ -242,14 +243,28 @@ class McpSurfaceTest(unittest.TestCase):
     def test_line_share_link(self):
         async def run():
             return await group_server_mcp.mcp.call_tool("draft_reschedule_message", {
-                "title": "讀書會", "original": {"date": "2026-12-23", "start_time": "16:00", "end_time": "18:00"},
-                "options": [{"date": "2026-12-18", "start_time": "18:00", "end_time": "20:00"}],
-                "names": ["阿哲", "小美"], "reason": "撞期"})
+                "title": "朋友約吃飯", "original": {"date": "2026-12-18", "start_time": "12:00", "end_time": "12:40"},
+                "options": [
+                    {"date": "2026-12-18", "start_time": "11:00", "end_time": "11:40"},
+                    {"date": "2026-12-19", "start_time": "11:00", "end_time": "11:40"},
+                    {"date": "2026-12-19", "start_time": "11:40", "end_time": "12:20"},
+                    {"date": "2026-12-19", "start_time": "12:30", "end_time": "13:10"},
+                ],
+                "names": ["曾"], "reason": "撞期"})
         result = asyncio.run(run())
         text = result.content[0].text if hasattr(result, "content") else result[0].text
         data = json.loads(text)
         self.assertTrue(data["line_url"].startswith("https://line.me/R/share?text="))
-        self.assertIn("阿哲", data["text"])
+        self.assertEqual(data["text"], "\n".join([
+            "嗨 曾 👋",
+            "「朋友約吃飯」原本在 12/18（五）12:00–12:40，想改個時間。",
+            "以下是我其他有空的時段，你哪個方便?",
+            "1️⃣ 12/18（五）11:00–11:40",
+            "2️⃣12/19（六）11:00–12:20 都有空",
+            "3️⃣ 12/19（六）12:30–13:10",
+            "都不行的話也跟我說，我再找別的時間。謝謝！🙏",
+        ]))
+        self.assertEqual(parse_qs(urlsplit(data["line_url"]).query)["text"], [data["text"]])
 
     def test_tally_replies(self):
         async def run(text):
@@ -432,6 +447,12 @@ class McpSurfaceTest(unittest.TestCase):
                 "weekday_hours": 8, "blocked_ranges": [{"start": "2026-12-18", "end": "2026-12-16"}]}}).json()
             self.assertFalse(failed["ok"])
             self.assertEqual(store.read_text(encoding="utf-8"), before)
+            weekly_only = client.post("/api/tool", json={"name": "update_settings",
+                "args": {"weekday_hours": 6}}).json()
+            self.assertTrue(weekly_only["ok"], weekly_only)
+            latest = json.loads(store.read_text(encoding="utf-8"))
+            self.assertEqual(latest["settings"]["blocked_ranges"], saved["settings"]["blocked_ranges"])
+            self.assertEqual(latest["events"], saved["events"])
 
     def test_reschedule_round_trip(self):
         from mcp import Client
@@ -442,6 +463,7 @@ class McpSurfaceTest(unittest.TestCase):
         data["settings"]["today"] = "2026-12-13"
         planner_server_mcp.ops.add_event(data, "討論", date="2026-12-15", start="18:00", end="19:00",
                                          participants=["阿哲", "小美", "小安"])
+        planner_server_mcp.ops.add_event(data, "長時間聚會", date="2026-12-20", start="17:00", end="21:00")
 
         @asynccontextmanager
         async def test_lifespan(app):
@@ -460,6 +482,48 @@ class McpSurfaceTest(unittest.TestCase):
             self.assertTrue(proposal["ok"], proposal)
             resumed = client.post("/api/coordinate", json={"event_id": "e1", "resume": True}).json()
             self.assertEqual(resumed["id"], proposal["id"])
+            before_preview = store.read_text(encoding="utf-8")
+            meal = {"event_id": "e1", "preview": True, "time_windows": ["lunch"]}
+            lunch = client.post("/api/coordinate", json=meal).json()
+            self.assertTrue(lunch["ok"], lunch)
+            self.assertTrue(any(o["slot"]["date"] == "2026-12-14" for o in lunch["options"]))
+            self.assertTrue(all("11:00" <= o["slot"]["start_time"] < o["slot"]["end_time"] <= "14:00"
+                                for o in lunch["options"]))
+            dinner = client.post("/api/coordinate", json={**meal, "time_windows": ["dinner"]}).json()
+            self.assertTrue(dinner["ok"], dinner)
+            self.assertTrue(all("17:00" <= o["slot"]["start_time"] < o["slot"]["end_time"] <= "20:00"
+                                for o in dinner["options"]))
+            combined = client.post("/api/coordinate", json={**meal, "time_windows": ["breakfast", "dinner"]}).json()
+            self.assertTrue(combined["ok"], combined)
+            morning = [o["slot"] for o in combined["options"] if "07:00" <= o["slot"]["start_time"]
+                       < o["slot"]["end_time"] <= "10:00"]
+            evening = [o["slot"] for o in combined["options"] if "17:00" <= o["slot"]["start_time"]
+                       < o["slot"]["end_time"] <= "20:00"]
+            self.assertTrue(morning and evening)
+            self.assertEqual(len(morning) + len(evening), len(combined["options"]))
+            long_meal = client.post("/api/coordinate", json={**meal, "event_id": "e2"}).json()
+            self.assertTrue(long_meal["no_slots"], long_meal)
+            broad = client.post("/api/coordinate", json={**meal, "event_id": "e2", "time_windows": []}).json()
+            self.assertTrue(broad["ok"], broad)
+            starts = {o["slot"]["start_time"] for o in broad["options"]}
+            self.assertIn("17:00", starts)
+            self.assertIn("07:00", starts)
+            self.assertEqual(store.read_text(encoding="utf-8"), before_preview)
+
+            selection = {"event_id": "e1", "time_windows": ["breakfast", "dinner"],
+                         "expected_original": combined["original"],
+                         "replace_id": proposal["id"], "replace_revision": 0}
+            tampered = client.post("/api/coordinate", json={**selection, "selected_slots": [
+                morning[0], {"date": morning[0]["date"], "start_time": "14:00", "end_time": "15:00"}]}).json()
+            self.assertFalse(tampered["ok"], tampered)
+            self.assertEqual(store.read_text(encoding="utf-8"), before_preview)
+            proposal = client.post("/api/coordinate", json={**selection, "selected_slots": [morning[0], evening[0]]}).json()
+            self.assertTrue(proposal["ok"], proposal)
+            self.assertEqual(proposal["time_windows"], ["breakfast", "dinner"])
+            self.assertCountEqual([o["slot"] for o in proposal["options"]], [morning[0], evening[0]])
+            self.assertIn("1️⃣ ", proposal["message"]["text"])
+            self.assertIn("2️⃣ ", proposal["message"]["text"])
+            self.assertNotIn("3️⃣ ", proposal["message"]["text"])
             picked = proposal["options"][0]["slot"]
             args = {"event_id": "e1", "proposal_id": proposal["id"], "revision": 0}
 
@@ -485,6 +549,21 @@ class McpSurfaceTest(unittest.TestCase):
             self.assertTrue(applied["ok"], applied)
             self.assertEqual(applied["state"]["events"][0]["date"], picked["date"])
             self.assertFalse(call("apply_reschedule", **args, option=1)["ok"])
+
+            rebuilt = call("save_reschedule_proposal", event_id="e1", expected_event=applied["state"]["events"][0],
+                           slots=[
+                               {"date": "2026-12-16", "start_time": "11:00", "end_time": "12:00"},
+                               {"date": "2026-12-16", "start_time": "12:00", "end_time": "13:00"},
+                               {"date": "2026-12-17", "start_time": "11:00", "end_time": "12:00"},
+                           ])
+            self.assertTrue(rebuilt["ok"], rebuilt)
+            proposal_id = json.loads(rebuilt["result"])["id"]
+            rebuilt_card = client.post("/api/coordinate", json={"event_id": "e1", "load_only": True}).json()
+            self.assertEqual(rebuilt_card["line_option_groups"], [[1, 2], [3]])
+            preview = client.post("/api/tally", json={"event_id": "e1", "proposal_id": proposal_id,
+                "revision": 0, "replies": "阿哲：1\n小美：2\n小安：都不行"}).json()
+            self.assertEqual(preview["people"], [{"name": "小美", "ok": [3]}, {"name": "小安", "ok": []}])
+            self.assertEqual(preview["unclear"], ["阿哲：請確認連續空檔中的開始時間。"])
 
 
 if __name__ == "__main__":

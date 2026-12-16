@@ -1,7 +1,7 @@
 """自動化測試（Bloomly v2）：排程規則、目標分階段、沒做到補排、每週回顧、撞期政策、空檔搜尋、
 試算、截圖匯入驗證、記憶搜尋、Guard、Auditor，以及 500 個隨機情境的排程性質測試。
 
-執行：.venv_mcp\\Scripts\\python.exe -m unittest discover -s task_planner\\tests -v
+執行：.venv_mcp\\Scripts\\python.exe -m unittest discover -s src\\task_planner\\tests -v
 不需要網路或 LLM 金鑰。
 """
 import copy

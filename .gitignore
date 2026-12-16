@@ -11,23 +11,26 @@ __pycache__/
 *.pyc
 
 # Personal data written while running
-task_planner/planner_data.json
-task_planner/planner_data.mine.json
-task_planner/planner_data.v1.json
-task_planner/group_data.json
-task_planner/audit_log.jsonl
-task_planner/chat_log.jsonl
-task_planner/ai_usage.sqlite3*
-docs/verification_tests/s2_eval_out.txt
-task_planner_s1/s1_log.jsonl
+planner_data*.json
+group_data.json
+audit_log.jsonl
+chat_log.jsonl
+ai_usage.sqlite3*
+s1_log.jsonl
 *.log
 
-# Presentation drafts stay local
-docs/*.pdf
+# 公開 repo 只放老師要求的內容；以下留在本機
+docs/*
+!docs/architecture.png
+**/task_planner/README.md
+**/task_planner/CHANGELOG.md
+**/task_planner_s1/README.md
+restart-bloomly.bat
+.vscode/
+.claude/
+poster/
+slides/
 
 # Editors / OS
 .DS_Store
 Thumbs.db
-
-# 課程投影片是老師的教材，不放進公開 repo
-slides/

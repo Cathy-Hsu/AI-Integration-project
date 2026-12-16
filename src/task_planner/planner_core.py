@@ -1262,6 +1262,19 @@ def conflict_decision(a: dict, b: dict) -> dict[str, Any]:
 
 # ---------- 忙碌時段與空檔（改期協調用） ----------
 
+def reschedule_option_groups(options: list[dict[str, str]]) -> list[list[int]]:
+    """依序回傳分享區間所含的原方案編號（從 1 開始）。"""
+    ordered = sorted(enumerate(options, 1), key=lambda item: (item[1]["date"], item[1]["start_time"]))
+    groups: list[list[tuple[int, dict[str, str]]]] = []
+    for index, slot in ordered:
+        if (groups and groups[-1][0][1]["date"] == slot["date"]
+                and slot["start_time"] <= max(other["end_time"] for _, other in groups[-1])):
+            groups[-1].append((index, slot))
+        else:
+            groups.append([(index, slot)])
+    return sorted(sorted(index for index, _ in group) for group in groups)
+
+
 def busy_intervals(data: dict, date_from: date, date_to: date, exclude_event: str | None = None) -> list[dict]:
     """使用者自己在期間內的忙碌時段（行程＋不可用日整天）。只回傳時間，不含內容。讀書時段是彈性的，不算忙碌。"""
     out = []
@@ -1275,7 +1288,8 @@ def busy_intervals(data: dict, date_from: date, date_to: date, exclude_event: st
 
 def find_free_slots(busy: list[dict], duration_min: int, date_from: date, date_to: date,
                     earliest: str = "09:00", latest: str = "22:00", step: int = 30,
-                    per_day: int = 2, limit: int = 8, weekday_earliest: str | None = None) -> list[dict]:
+                    per_day: int = 2, limit: int = 8, weekday_earliest: str | None = None,
+                    skip_slot: dict[str, str] | None = None) -> list[dict]:
     """在所有人都沒有忙碌的時間裡找出長度足夠的時段；每天最多 per_day 個，讓候選分散在不同天。
     weekday_earliest：平日白天通常要上課，可以讓平日從較晚的時間開始找。"""
     if duration_min <= 0:
@@ -1293,8 +1307,9 @@ def find_free_slots(busy: list[dict], duration_min: int, date_from: date, date_t
         t = minutes(weekday_earliest) if weekday_earliest and d.weekday() < 5 else lo
         while t + duration_min <= hi and found < per_day and len(slots) < limit:
             end = t + duration_min
-            if all(end <= s or t >= e for s, e in taken):
-                slots.append({"date": iso, "start_time": hhmm(t), "end_time": hhmm(end)})
+            slot = {"date": iso, "start_time": hhmm(t), "end_time": hhmm(end)}
+            if slot != skip_slot and all(end <= s or t >= e for s, e in taken):
+                slots.append(slot)
                 found += 1
                 t = end
             else:

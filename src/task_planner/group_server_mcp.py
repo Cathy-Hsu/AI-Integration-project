@@ -46,6 +46,20 @@ def label(iso: str, start: str, end: str) -> str:
     return f"{d.month}/{d.day}（{WD[d.weekday()]}）{start}–{end}"
 
 
+def draft_option_lines(options: list[dict[str, str]]) -> list[str]:
+    """同一連續空檔在草稿中只占一個編號。"""
+    lines = []
+    for index, group in enumerate(core.reschedule_option_groups(options[:len(MARKS)])):
+        slots = [options[number - 1] for number in group]
+        span = label(slots[0]["date"], min(slot["start_time"] for slot in slots),
+                     max(slot["end_time"] for slot in slots))
+        if len(slots) == 1:
+            lines.append(f"{MARKS[index]} {span}")
+        else:
+            lines.append(f"{MARKS[index]}{span} 都有空")
+    return lines
+
+
 # ---------- tools ----------
 
 @mcp.tool()
@@ -53,16 +67,16 @@ def draft_reschedule_message(title: str, original: dict[str, str], options: list
                              names: list[str] | None = None, reason: str = "") -> str:
     """產生改期訊息草稿與 LINE 分享連結（line.me/R/share）：列出使用者自己可以的時段，請對方回覆編號。
     names 是行程上一起參加的人（只用來稱呼）。不會傳送，由使用者確認後自己按送出。
+    reason 是改期單的內部備註，不會放入分享草稿。
     original 與 options 的格式為 {date, start_time, end_time}。"""
     if not options:
         raise ToolError("至少需要一個候選時段。")
     who = "、".join(str(n).strip()[:20] for n in (names or [])[:10] if str(n).strip()) or "大家"
+    original_time = label(original["date"], original["start_time"], original["end_time"])
     lines = [f"嗨 {who} 👋",
-             f"「{str(title)[:40]}」原本在 {label(original['date'], original['start_time'], original['end_time'])}"
-             + (f"，因為{str(reason)[:60]}" if reason else "") + "，想改個時間。",
-             "下面幾個時段我可以，請回覆你可以的編號（可以複選，例如「1 3」）："]
-    for i, o in enumerate(options[:5]):
-        lines.append(f"{MARKS[i]} {label(o['date'], o['start_time'], o['end_time'])}")
+             f"「{str(title)[:40]}」原本在 {original_time}，想改個時間。",
+             "以下是我其他有空的時段，你哪個方便?"]
+    lines.extend(draft_option_lines(options))
     lines.append("都不行的話也跟我說，我再找別的時間。謝謝！🙏")
     text = "\n".join(lines)
     return dumps({"text": text, "line_url": "https://line.me/R/share?text=" + quote(text),

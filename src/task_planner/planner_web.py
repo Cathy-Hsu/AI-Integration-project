@@ -26,6 +26,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
+import httpx
 import uvicorn
 from dotenv import load_dotenv
 from mcp import Client, StdioServerParameters
@@ -48,7 +49,7 @@ from security import BudgetExceeded, LlmBudget, RequestGuard
 ROOT = Path(__file__).resolve().parent
 # 啟動時一起載入頁面，避免舊服務在更新途中送出需要新版 API 的介面。
 INDEX_HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-load_dotenv(ROOT.parent / ".env")
+load_dotenv(ROOT.parents[1] / ".env")  # 專案根目錄的 .env
 load_dotenv(ROOT / ".env")
 SERVERS = {"planner": ROOT / "planner_server_mcp.py", "group": ROOT / "group_server_mcp.py"}
 # 本機模式的聊天紀錄放在資料檔旁邊（測試用不同的 PLANNER_DATA 時也會跟著分開）
@@ -878,6 +879,48 @@ async def auth_logout(request: Request) -> JSONResponse:
     return response
 
 
+async def auth_change_password(request: Request) -> JSONResponse:
+    if not is_cloud(request):
+        return JSONResponse({"ok": False, "result": "本機模式不使用帳號密碼。"}, status_code=400)
+    try:
+        user, session = await current_user(request)
+    except httpx.HTTPError:
+        return JSONResponse({"ok": False, "result": "暫時無法連線到登入服務，請稍後再試。"}, status_code=503)
+    if not user:
+        response = JSONResponse({"ok": False, "login": True, "result": "登入已過期，請重新登入。"},
+                                status_code=401)
+        clear_session(response)
+        return response
+    try:
+        body = await request.json()
+    except ValueError:
+        body = None
+    current = body.get("current_password") if isinstance(body, dict) else None
+    password = body.get("new_password") if isinstance(body, dict) else None
+    status = 400
+    if not isinstance(current, str) or not 1 <= len(current) <= 128:
+        message = "請輸入目前的密碼。"
+    elif not isinstance(password, str) or not 8 <= len(password) <= 128:
+        message = "新密碼須為 8 到 128 個字元。"
+    elif current == password:
+        message = "新密碼必須和目前的密碼不同。"
+    else:
+        try:
+            new_session = await cloud.change_password(user, current, password)
+        except cloud.AuthError as exc:
+            message = str(exc)
+        except httpx.HTTPError:
+            status, message = 503, "暫時無法連線到登入服務，請稍後再試。"
+        else:
+            response = JSONResponse({"ok": True})
+            set_session(response, request, new_session)
+            return response
+    response = JSONResponse({"ok": False, "result": message}, status_code=status)
+    if session:
+        set_session(response, request, session)
+    return response
+
+
 async def me(request: Request) -> JSONResponse:
     return JSONResponse({"cloud": is_cloud(request), "user": host(request).user if is_cloud(request) else None})
 
@@ -1122,20 +1165,64 @@ async def coordinate(request: Request) -> JSONResponse:
     replace_revision = body.get("replace_revision", 0)
     if type(replace_revision) is not int:
         return JSONResponse({"ok": False, "error": "改期單版本格式錯誤。"}, status_code=400)
+    legacy_window = body.get("time_window", "")
+    time_windows = body.get("time_windows")
+    preview = body.get("preview") is True
+    selected_slots = body.get("selected_slots")
+    if (not isinstance(legacy_window, str) or (legacy_window and legacy_window not in agents.LEGACY_RESCHEDULE_WINDOWS)
+            or (time_windows is not None and (not isinstance(time_windows, list)
+                or any(not isinstance(window, str) or window not in agents.MEAL_WINDOWS for window in time_windows)))):
+        return JSONResponse({"ok": False, "error": "請選擇清單中的搜尋時段。"}, status_code=400)
+    if time_windows is not None:
+        windows = tuple(window for window in agents.MEAL_WINDOWS if window in time_windows)
+    else:
+        windows = agents.LEGACY_RESCHEDULE_WINDOWS.get(legacy_window)
+    if not preview and (windows is not None or selected_slots is not None):
+        if (windows is None or not isinstance(selected_slots, list) or not 1 <= len(selected_slots) <= 3
+                or any(not isinstance(slot, dict) for slot in selected_slots)):
+            return JSONResponse({"ok": False, "error": "請勾選 1 到 3 個候選時段。"}, status_code=400)
     result = await agents.coordinate_reschedule(h, rid, event_id, str(body.get("reason", ""))[:60],
                                                 replace_id=str(body.get("replace_id", "")),
-                                                replace_revision=replace_revision)
+                                                replace_revision=replace_revision, time_windows=windows,
+                                                preview=preview, selected_slots=None if preview else selected_slots,
+                                                expected_original=body.get("expected_original"))
+    if legacy_window and result.get("ok"):
+        result["time_window"] = legacy_window
     return JSONResponse(result)
 
 
 async def tally(request: Request) -> JSONResponse:
     """把大家的回覆貼回來，由 group-server 統計哪個時段最多人可以（規則，不呼叫 LLM）。"""
     body = await request.json()
-    args = {"option_count": int(body.get("option_count") or 3), "replies": str(body.get("replies", ""))[:2000]}
-    if isinstance(body.get("members"), list):
+    h, rid = host(request), agents.AuditLog.new_request_id()
+    args = {"replies": str(body.get("replies", ""))[:2000]}
+    groups = None
+    if body.get("proposal_id"):
+        ok, text = await h.call("User", "get_reschedule_proposal", {"event_id": str(body.get("event_id", ""))}, rid)
+        proposal = json.loads(text) if ok else None
+        if (not proposal or proposal.get("stale") or proposal["id"] != body["proposal_id"]
+                or proposal["revision"] != body.get("revision")):
+            return JSONResponse({"ok": False, "result": "改期單已更新，請重新開啟後再登記回覆。"})
+        groups = core.reschedule_option_groups([option["slot"] for option in proposal["options"]])
+        args.update(option_count=len(groups), members=proposal["members"])
+    else:
+        args["option_count"] = int(body.get("option_count") or 3)
+    if groups is None and isinstance(body.get("members"), list):
         args["members"] = [str(name)[:20] for name in body["members"][:10]]
-    ok, text = await host(request).call("Coordinator", "tally_replies", args, agents.AuditLog.new_request_id())
-    return JSONResponse({"ok": ok, **(json.loads(text) if ok else {"result": text})})
+    ok, text = await h.call("Coordinator", "tally_replies", args, rid)
+    if not ok:
+        return JSONResponse({"ok": False, "result": text})
+    reply = json.loads(text)
+    if groups is not None:
+        confirmed = []
+        for person in reply["people"]:
+            picks = [groups[number - 1] for number in person["ok"]]
+            if any(len(group) > 1 for group in picks):
+                reply["unclear"].append(f"{person['name']}：請確認連續空檔中的開始時間。")
+            else:
+                confirmed.append({**person, "ok": [group[0] for group in picks]})
+        reply["people"] = confirmed
+    return JSONResponse({"ok": True, **reply})
 
 
 async def report(request: Request) -> JSONResponse:
@@ -1244,6 +1331,7 @@ app = Starlette(routes=[
     Route("/", index),
     Route("/api/auth/login", auth_login, methods=["POST"]),
     Route("/api/auth/logout", auth_logout, methods=["POST"]),
+    Route("/api/auth/change-password", auth_change_password, methods=["POST"]),
     Route("/api/me", protected(me)),
     Route("/api/state", protected(get_state)),
     Route("/api/tool", protected(run_tool), methods=["POST"]),

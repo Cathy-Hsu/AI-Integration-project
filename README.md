@@ -1,120 +1,74 @@
 # Bloomly：AI 行事曆規劃助理
 
-AI Language Model System Integration（2026 秋）課程專案。領域：Business Agents。
+AI Language Model System Integration（2026 秋）Group 08 · 領域：Business Agents
 
-**把你的目標放進行事曆的空檔，每天告訴你做什麼，沒做到就幫你補回來。**
+## 專題簡介與核心痛點
 
-截圖匯入課表或 TimeTree 等行事曆，再告訴 Bloomly 你的目標（期末報告、多益 3/1、每週運動 3 小時），
-它會分成 3～5 個階段、排進空檔；每天列出要做的事，沒做到一鍵補排，每週回顧進度，新增行程時當場告訴你撞到什麼、誰該讓，需要改期就從你的空檔挑時段、寫好訊息讓對方選。
+**目標使用者**：同時要兼顧上課、社團、打工和考試的大學生。
 
-專案裡有兩個版本，對應課程的 Dual-Process 流程：
+Bloomly 把使用者的目標（期末報告、多益考試、每週運動 3 小時）分成 3～5 個階段，排進行事曆的空檔；每天列出要做的事，沒做到就幫你補排，新增行程時當場告訴你撞到什麼、誰該讓。
 
-| 資料夾 | 版本 | 做法 | 網址 |
-|---|---|---|---|
-| [`task_planner_s1/`](task_planner_s1/) | **System 1**（期中） | 只用一個 LLM + prompt，沒有 MCP、沒有驗證，用來找出純 LLM 的缺陷 | http://127.0.0.1:8001 |
-| [`task_planner/`](task_planner/) | **System 2**（期末） | 2 個 MCP Server + 6 個 Agent（Planner、Guard、Auditor、Coordinator、Memory、Importer）；目標分階段排進空檔、每天監督、沒做到補排，寫入要使用者確認，存檔前就檢查撞期，依優先政策產生改期方案和請對方選時段的 LINE 訊息 | http://127.0.0.1:8000 |
+| 現在的行事曆 App | Bloomly |
+|---|---|
+| 只記錄時間 | 把目標拆成階段 |
+| 空檔要自己找 | 自動把目標排進空檔 |
+| 新增行程後要自己重排 | 自動重排，並說明挪動了哪些時段 |
+| 沒人檢查進度 | 每天確認進度，沒做到就補排 |
 
-各自的細節請看資料夾裡的 README。System 1 的缺陷和 System 2 修正前後的數據記在 [`VERIFICATION_LOG.md`](VERIFICATION_LOG.md)。
+## MCP 模組架構說明
 
-## 團隊分工
+![Bloomly MCP 系統架構](docs/architecture.png)
 
-| 成員 | 負責模組 | 主要檔案 |
+| 模組 | 檔案 | 說明 |
 |---|---|---|
-| （姓名） | MCP Planner Server、排程與監督邏輯、優先政策 | `task_planner/planner_server_mcp.py`、`planner_core.py`、`planner_ops.py` |
-| （姓名） | Multi-agent Host（Guard、Auditor、Coordinator、Memory、Importer）、截圖匯入、稽核紀錄 | `task_planner/planner_web.py`、`agents.py` |
-| （姓名） | 協調訊息 Server（訊息草稿、回覆統計）、LINE 分享、改期流程 | `task_planner/group_server_mcp.py` |
-| （姓名） | 介面、System 1 原型、驗證與測試 | `task_planner/static/`、`task_planner_s1/`、`docs/`、`task_planner/tests/` |
+| Web Host（MCP Client） | `src/task_planner/planner_web.py` | 手機版網頁與 `/api/*`；用 stdio 連接兩個 MCP Server（Planner Client、Messages Client），每個請求留下稽核紀錄 |
+| Agent 協調 | `src/task_planner/agents.py` | **Guard**：判斷意圖，單純發問時擋下寫入<br>**Planner（LLM）**：對話並呼叫限定範圍的工具<br>**Auditor**：寫入前試算、寫入後讀回驗證<br>**Coordinator**：找可改期的時段、產生 LINE 訊息<br>**Memory**：查詢已存的筆記<br>**Importer（Vision）**：讀截圖並逐筆驗證 |
+| Planner MCP Server（每位使用者一個） | `src/task_planner/planner_server_mcp.py` | 38 個工具、5 個資源、1 個資源範本、3 個提示詞，例如工具 `simulate_change`、資源 `planner://policy` |
+| 排程與檢查核心 | `src/task_planner/planner_core.py`、`planner_ops.py` | 排程、撞期與截止檢查都由程式計算，不交給 LLM |
+| Messages MCP Server（共用） | `src/task_planner/group_server_mcp.py` | 2 個工具、1 個資源：LINE 改期訊息草稿、回覆統計、`group://privacy` |
+| 雲端模式 | `src/task_planner/cloud.py`、`supabase_schema.sql` | Supabase：Host 負責登入、稽核紀錄與 AI 用量；Planner Server 存取 Postgres 的規劃資料 |
+| 外部 AI API | — | Cloudflare Workers AI：Llama 3.3 70B（對話與規劃）、Llama 4 Scout（截圖匯入）；額度用完時改用 ATP 備援 |
 
-## 事前準備
+**透過聊天新增行程的流程**：Guard 判斷意圖 → Planner 提出變更 → Auditor 試算 → 使用者確認 → Planner Server 存檔 → Auditor 驗證存檔結果。
 
-- **Python 3.10**：從 [python.org](https://www.python.org/downloads/) 安裝，安裝時勾選「Add Python to PATH」。
-- **Git**：從 [git-scm.com](https://git-scm.com/) 安裝。
-- VS Code（選用，有的話比較方便）。
+`src/task_planner_s1/` 是 System 1（只用一個 LLM 加上 prompt，沒有 MCP），作為 [`VERIFICATION_LOG.md`](VERIFICATION_LOG.md) 修正前的對照組。
 
-## 安裝
+## 環境安裝與執行步驟
+
+需要 **Python 3.10** 與 **Git**。
+
+**1. 下載專案並安裝套件**
 
 ```powershell
 git clone https://github.com/Cathy-Hsu/AI-Integration-project.git
 cd AI-Integration-project
-
-# 建立並啟用虛擬環境
 py -3.10 -m venv .venv_mcp
-.venv_mcp\Scripts\activate          # macOS / Linux：source .venv_mcp/bin/activate
-
-# 安裝套件
+.venv_mcp\Scripts\activate
 pip install -r requirements-app.txt
 ```
 
-## 設定自己的 AI 金鑰
+macOS／Linux 改用 `python3.10 -m venv .venv_mcp` 與 `source .venv_mcp/bin/activate`。
 
-本專案用 **Cloudflare Workers AI**（Llama 3.3 70B；課表圖片辨識用 Llama 4 Scout）。每個人請用自己的帳號，費用和額度各自計算。
+**2. 設定金鑰**
 
-1. 到 [Cloudflare](https://dash.cloudflare.com/) 註冊並登入。
-2. **Account ID**：在 Cloudflare 主控台首頁（或 Workers AI 頁面）可以找到，也會出現在網址列裡。
-3. **API Token**：右上角頭像 → *My Profile* → *API Tokens* → *Create Token*，選 **Workers AI** 範本建立，複製產生的 token。
-4. 把專案根目錄的 `.env.example` 複製一份改名成 `.env`，填入：
+把 `.env.example` 複製成 `.env`，至少填入 Cloudflare 的 `CLOUDFLARE_ACCOUNT_ID` 與 `CLOUDFLARE_API_TOKEN`（Cloudflare 主控台 → My Profile → API Tokens → 選 Workers AI 範本）。
+Supabase 三個值都填了才會啟用雲端登入（需先在 Supabase 執行 `src/task_planner/supabase_schema.sql`）；沒填就是本機單人模式。
 
-```
-CLOUDFLARE_ACCOUNT_ID=你的 Account ID
-CLOUDFLARE_API_TOKEN=你的 API Token
-```
+> `.env` 已列在 `.gitignore`，不會上傳到 GitHub。
 
-> ⚠️ `.env` 已經寫在 `.gitignore` 裡，**不要**把它上傳或傳給別人。
-
-Workers AI 有免費額度，一般測試用量通常夠用，實際額度與計價以 Cloudflare 官網為準。
-
-## 執行
+**3. 執行**
 
 ```powershell
-# System 1（期中，純 LLM）
-python task_planner_s1\s1_web.py      # 會自動打開 http://127.0.0.1:8001
-
-# System 2（期末，MCP）
-python task_planner\planner_web.py    # 打開 http://127.0.0.1:8000
+python src\task_planner\planner_web.py      # System 2（MCP）：http://127.0.0.1:8000
+python src\task_planner_s1\s1_web.py        # System 1（對照組）：http://127.0.0.1:8001
 ```
 
-在 VS Code 裡也可以打開這兩個 `.py` 檔直接按 ▶ 執行（先在右下角選 `.venv_mcp` 的 Python）。
-停止伺服器：在終端機按 `Ctrl+C`。修改 `.py` 檔後要重新執行才會生效。
+## 組員分工貢獻表
 
-## 常見問題
-
-| 狀況 | 解法 |
-|---|---|
-| `activate` 時出現「因為這個系統上已停用指令碼執行」 | 先執行 `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`，再重新 activate |
-| `py` 指令找不到 | Python 沒裝好或沒勾 PATH，重新安裝 Python 3.10 |
-| 網頁顯示「尚未設定 AI 金鑰」 | `.env` 要放在專案最外層，檔名不能變成 `.env.txt` |
-| 「今天的 Cloudflare 免費額度已經用完」 | 每個帳號每天有上限，隔天會重置 |
-| 在 VS Code 按 ▶ 卻說找不到套件 | 右下角的 Python 直譯器要選 `.venv_mcp` 那一個 |
-| 用 macOS | 建立環境改用 `python3.10 -m venv .venv_mcp`，啟用改用 `source .venv_mcp/bin/activate` |
-
-## 資料存在哪裡
-
-| | System 1 | System 2 |
-|---|---|---|
-| 行事曆、目標、讀書時段、設定 | 瀏覽器的 localStorage（換瀏覽器就看不到） | `task_planner/planner_data.json` |
-| AI 呼叫紀錄 | `task_planner_s1/s1_log.jsonl` | `task_planner/audit_log.jsonl`（每個請求一個 request_id） |
-
-兩個資料檔都只存在你自己的電腦，已排除在 Git 之外。每個人用自己的金鑰，資料和 AI 費用都各自獨立，不會互相影響。
-
-## 專案結構
-
-```
-.
-├── task_planner_s1/          System 1：純 LLM 原型
-│   ├── s1_web.py             Starlette 伺服器 + prompt + Cloudflare 呼叫
-│   └── static/index.html     手機版介面（任務、行事曆、檢查、助理、設定）
-├── task_planner/             System 2：MCP 架構
-│   ├── planner_web.py        Host：網頁 + 2 個 MCP Client + LLM 工具呼叫迴圈
-│   ├── agents.py             Guard、Auditor、Coordinator、工具範圍、稽核紀錄
-│   ├── planner_server_mcp.py MCP Server「Planner」：36 個工具、5 個資源與 1 個資源範本、3 個提示詞
-│   ├── group_server_mcp.py   MCP Server「協調訊息」：2 工具、1 資源（不存資料）
-│   ├── planner_core.py       排程、監督（進度、沒做到、每週回顧）、檢查、優先政策、空檔、筆記搜尋
-│   ├── planner_ops.py        新增／修改／補排／試算／截圖驗證／改期方案
-│   ├── tests/                自動化測試（unittest）
-│   └── static/index.html     介面（今天、行事曆、目標、設定、花語助理）
-├── docs/                     System 1 驗證紀錄、測試腳本與原始結果
-├── VERIFICATION_LOG.md       System 1 缺陷與 System 2 修正前後比較
-├── requirements.txt          課程提供的套件清單
-├── requirements-app.txt      本專案要裝的（課程套件 + openai）
-└── .env.example              金鑰設定範本
-```
+| 成員 | 負責內容 | 主要檔案 | 貢獻比例 |
+|---|---|---|---|
+| 黃品蓁 | 問題定義與目標使用者（Problem & Target User）、核心痛點與系統 KPI、介面與使用流程設計 | `src/task_planner/static/`、`README.md` | 20% |
+| 蘇姵瑾 | System 1 原型、System 1 缺陷診斷（AI Flaw Diagnosis）、修正前後驗證與自動化測試 | `src/task_planner_s1/`、`src/task_planner/tests/`、`VERIFICATION_LOG.md` | 20% |
+| 高伃嫻 | System 1 缺陷診斷（AI Flaw Diagnosis）、System 2 MCP 架構設計與架構圖、Messages MCP Server | `src/task_planner/group_server_mcp.py`、`docs/architecture.png` | 20% |
+| 許祐惠 | MCP 架構、Planner MCP Server（工具、資源、提示詞）、排程與檢查核心 | `src/task_planner/planner_server_mcp.py`、`planner_core.py`、`planner_ops.py` | 20% |
+| 徐子晴 | 專案統籌、Web Host 與 Agent 協調（Guard、Auditor、Coordinator、Memory、Importer）、Supabase 雲端模式與資安 | `src/task_planner/planner_web.py`、`agents.py`、`cloud.py`、`security.py` | 20% |

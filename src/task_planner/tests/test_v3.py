@@ -1,7 +1,7 @@
 """v3 新功能的測試：排程盡量不動、挪動時說出挪到哪、晚上回報（做了一部分／沒做／階段提早完成）、
 數據、日報週報，以及「一連串修改之後」的排程性質測試。
 
-執行：.venv_mcp\\Scripts\\python.exe -m unittest discover -s task_planner\\tests -v
+執行：.venv_mcp\\Scripts\\python.exe -m unittest discover -s src\\task_planner\\tests -v
 """
 import random
 import sys
