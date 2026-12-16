@@ -310,12 +310,24 @@ class PlannerHost:
         pid = agents.AuditLog.new_request_id()
         item = {"id": pid, "request_id": rid, "tool": tool, "args": args, "created": time.time(),
                 "summary": summary, "audit": sim}
+        offer = quick_add.prep_offer(tool, args)
+        if offer:
+            item["prep"] = offer  # Demo、考試這類行程：卡片上順便問要不要排準備時間（不用 AI）
         self.pending[pid] = item
         self.audit.record(rid, "Auditor", "simulate_change", sim["verdict"],
                           f"新問題 {len(sim['new_issues'])}、解決 {len(sim['resolved_issues'])}")
         audit_txt = ("試算結果：" + ("沒有新問題" if not sim["new_issues"] else
                                  "會新增問題 " + "；".join(i["message"] for i in sim["new_issues"][:3])))
         return "PENDING", f"已送出修改「{item['summary']}」，等使用者在畫面上確認，尚未執行。{audit_txt}", item
+
+    async def prep(self, title: str, due: str, hours: str) -> dict[str, Any]:
+        """確認卡片上選了準備時數：建一個截止在行程當天的目標，一樣先出確認卡片。"""
+        today = core.parse_date((await self.state())["today"])
+        d = quick_add.prep_goal(title, due, hours, today)  # ValueError 由呼叫端轉成提示
+        rid = agents.AuditLog.new_request_id()
+        self.audit.record(rid, "Guard", "prep_goal", "command", d.summary(), prompt=f"準備時間：{hours}")
+        _, result, item = await self.propose_write(rid, "command", d.action, d.tool_args(), d.summary())
+        return {"ok": bool(item), "item": item, "result": result}
 
     async def revise(self, pid: str, changes: Any) -> dict[str, Any]:
         """使用者在確認卡片上改名稱、日期、時數：換成新參數重新試算（一樣要再按確認才寫入）。
@@ -474,10 +486,17 @@ class PlannerHost:
         return {"reply": reply, "trace": [], "pending": [], "batch": batch, "request_id": rid}
 
     async def agenda(self, message: str, today: str) -> dict[str, Any] | None:
-        """「今天／明天要做什麼」：直接讀 get_today 回答，不用 LLM。"""
+        """「今天／明天要做什麼」、「專題驗收在哪」：直接查資料回答，不用 LLM。"""
         m = AGENDA.fullmatch(schedule_memory.normalize(message).strip())
         if not m:
-            return None
+            if not EVENT_Q.search(message):
+                return None
+            answer = event_answer(message, (await self.state())["events"], core.parse_date(today))
+            if not answer:
+                return None
+            rid = agents.AuditLog.new_request_id()
+            self.audit.record(rid, "Planner", "event_lookup", "done", answer, prompt=message)
+            return {"reply": answer, "trace": [], "pending": [], "llm": False, "request_id": rid}
         word = m[1] or m[2]
         day = core.parse_date(today) + timedelta(days=("今天", "明天", "後天").index(word))
         rid = agents.AuditLog.new_request_id()
@@ -692,6 +711,48 @@ class HostPool:
             await asyncio.wait(self.tasks, timeout=10)
 
 
+# 問某個行程的細節（地點、時間、跟誰）：直接查行事曆回答，不用 LLM（模型常只查筆記就說「沒提到」）
+EVENT_Q = re.compile(r"在哪|地點|哪裡|哪裏|什麼地方|幾點|什麼時候|哪天|哪一天|何時|跟誰|和誰|有誰|哪些人")
+WHERE_Q = re.compile(r"在哪|地點|哪裡|哪裏|什麼地方")
+WHO_Q = re.compile(r"跟誰|和誰|有誰|哪些人")
+WEEKDAY_NAMES = "一二三四五六日"
+
+
+def event_answer(message: str, events: list[dict[str, Any]], today: date) -> str | None:
+    """訊息裡出現某個行程的名稱、又在問地點／時間／成員 → 回答下一次的日期時間、地點、一起的人。"""
+    text = schedule_memory.normalize(message).replace(" ", "")
+    if not EVENT_Q.search(text):
+        return None
+    def next_day(e: dict[str, Any]) -> date | None:
+        if core.is_weekly(e):
+            return today + timedelta(days=(int(e["weekday"]) - today.weekday()) % 7)
+        d = core.parse_date(e["date"]) if e.get("date") else None
+        return d if d and d >= today else None
+    hits = []
+    for e in events:
+        title = schedule_memory.normalize(e.get("title", "")).replace(" ", "")
+        if len(title) >= 2 and title in text and (d := next_day(e)):
+            hits.append((-len(title), d, e))
+    if not hits:
+        return None
+    hits.sort(key=lambda h: (h[0], h[1]))
+    _, d, e = hits[0]
+    when = f"{core.md(d.isoformat())}（{WEEKDAY_NAMES[d.weekday()]}）{e['start']}–{e['end']}"
+    if core.is_weekly(e):
+        when = f"每週{WEEKDAY_NAMES[int(e['weekday'])]} {e['start']}–{e['end']}（下一次 {core.md(d.isoformat())}）"
+    parts = [f"「{e['title']}」在 {when}"]
+    if e.get("place"):
+        parts.append(f"地點：{e['place']}")
+    elif WHERE_Q.search(text):
+        parts.append("行事曆上沒有填地點，可以點行程的 ✎ 補上")
+    people = e.get("participants") or []
+    if people:
+        parts.append(f"一起的人：{'、'.join(people)}")
+    elif WHO_Q.search(text):
+        parts.append("行事曆上沒有填一起參加的人")
+    return "，".join(parts) + "。"
+
+
 AGENDA = re.compile(r"(今天|明天|後天)(?:我)?(?:要做|要讀|有|的)?(?:什麼|啥|哪些)(?:事|事情|行程|安排|計畫)?(?:呢|啊)?[?？]?"
                     r"|(今天|明天|後天)(?:的)?(?:行程|安排|計畫)(?:呢|是什麼)?[?？]?")
 
@@ -898,6 +959,21 @@ async def estimate(request: Request) -> JSONResponse:
     return JSONResponse({"estimate": json.loads(text).get("estimate") if ok else None})
 
 
+async def preview(request: Request) -> JSONResponse:
+    """階段視窗即時預覽：在副本上試排「新增目標」或「改階段」，回傳每個階段會排在哪幾天。不寫入、不用 LLM。"""
+    body = await request.json()
+    tool = str(body.get("tool", ""))
+    if tool not in ("add_goal", "set_goal_stages") or not isinstance(body.get("args"), dict):
+        return JSONResponse({"ok": False, "result": "不支援的預覽"}, status_code=400)
+    ok, text = await host(request).call("Auditor", "simulate_change", {"action": tool, "args": body["args"]},
+                                        agents.AuditLog.new_request_id())
+    sim = json.loads(text) if ok else {"valid": False, "error": text}
+    if not sim.get("valid"):
+        return JSONResponse({"ok": False, "result": sim.get("error", "")})
+    return JSONResponse({"ok": True, "plan": sim.get("goal_plan"), "verdict": sim["verdict"],
+                         "new_issues": sim["new_issues"][:3]})
+
+
 async def import_image(request: Request) -> JSONResponse:
     """截圖匯入（Importer agent）：vision 模型讀出行程 → validate_events 逐筆驗證 → 回傳給使用者確認，不寫入。"""
     body = await request.json()
@@ -992,6 +1068,19 @@ async def quick(request: Request) -> JSONResponse:
     h.chat_log.add("user", said)
     h.chat_log.add("bot", transcript(result))
     return JSONResponse({"understood": True, **result, **await full_state(h)})
+
+
+async def prep(request: Request) -> JSONResponse:
+    body = await request.json()
+    h = host(request)
+    try:
+        result = await h.prep(CONTROL.sub("", str(body.get("title", "")))[:40], str(body.get("due", ""))[:10],
+                              str(body.get("hours", ""))[:5])
+    except ValueError as exc:
+        result = {"ok": False, "result": str(exc)}
+    if result.get("ok"):
+        h.chat_log.add("bot", f"要排準備時間，等你確認：{result['item']['summary']}")
+    return JSONResponse({**result, **await full_state(h)})
 
 
 async def revise(request: Request) -> JSONResponse:
@@ -1160,11 +1249,13 @@ app = Starlette(routes=[
     Route("/api/tool", protected(run_tool), methods=["POST"]),
     Route("/api/stages", protected(stages), methods=["POST"]),
     Route("/api/estimate", protected(estimate), methods=["POST"]),
+    Route("/api/preview", protected(preview), methods=["POST"]),
     Route("/api/import_image", protected(import_image), methods=["POST"]),
     Route("/api/chat", protected(chat), methods=["POST"]),
     Route("/api/confirm", protected(confirm), methods=["POST"]),
     Route("/api/quick", protected(quick), methods=["POST"]),
     Route("/api/revise", protected(revise), methods=["POST"]),
+    Route("/api/prep", protected(prep), methods=["POST"]),
     Route("/api/chat/history", protected(chat_history)),
     Route("/api/chat/clear", protected(chat_clear), methods=["POST"]),
     Route("/api/coordinate", protected(coordinate), methods=["POST"]),

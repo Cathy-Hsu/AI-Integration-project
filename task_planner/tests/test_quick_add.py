@@ -69,6 +69,20 @@ class ParserTest(unittest.TestCase):
         self.assertEqual(ev.tool_args(), {"title": "期末考", "kind": "exam", "date": "2026-12-25",
                                           "start": "09:00", "end": "11:00"})
 
+    def test_habit_sentences(self):
+        p = QuickAddParser(WED)
+        cases = {"每天運動30分鐘": ("運動", 3.5, 7), "每週運動3次，每次1小時": ("運動", 3, 3),
+                 "一週5天背單字30分": ("背單字", 2.5, 5), "每週跑步3天總共3小時": ("跑步", 3, 3),
+                 "每週去健身房兩次 1.5小時": ("健身房", 3, 2)}
+        for text, (title, hours, days) in cases.items():
+            a = p.parse(text).tool_args()
+            self.assertEqual((a["title"], a["weekly_hours"], a["days_per_week"]), (title, hours, days), text)
+        self.assertNotIn("days_per_week", p.parse("每週運動3小時").tool_args())  # 每週總量照舊
+        self.assertEqual(p.parse("每週三 19:00-20:00 練團").action, "add_event")
+        from quick_add import PlanExtractor
+        d, = PlanExtractor(WED).drafts({"items": [{"type": "habit", "title": "運動", "days_per_week": 7, "minutes": 30}]})
+        self.assertEqual(d.tool_args(), {"title": "運動", "type": "weekly", "weekly_hours": 3.5, "days_per_week": 7})
+
     def test_time_question_can_turn_into_task(self):
         d = Draft("add_event", {"title": "教學伴後測紀錄表跟生命故事", "kind": "event", "date": "2026-12-20"}, ["time"])
         self.assertIn("goal", [c["value"] for c in d.question()["choices"]])
@@ -243,6 +257,70 @@ class ChatFastPathTest(unittest.TestCase):
             ev = [e for e in done["state"]["events"] if e["title"] == "專題Demo"][0]
             self.assertEqual(ev["participants"], ["阿哲", "小美"])
         self.run_app(blank(), check)
+
+    def test_prep_offer_for_demo_like_events(self):
+        from quick_add import prep_offer, prep_goal
+        o = prep_offer("add_event", {"title": "專題Demo", "kind": "event", "date": "2026-12-22"})
+        self.assertEqual((o["title"], o["due"]), ("準備：專題Demo", "2026-12-22"))
+        for args in ({"title": "聚餐", "date": "2026-12-22"},
+                     {"title": "資料庫系統", "kind": "class", "repeat": "weekly", "weekday": 0},
+                     {"title": "準備期末考", "date": "2026-12-22"}):
+            self.assertIsNone(prep_offer("add_event", args), args)
+        self.assertIsNone(prep_offer("add_goal", {"title": "期末報告", "due": "2026-12-22"}))
+        with self.assertRaises(ValueError):
+            prep_goal("準備：Demo", WED.isoformat(), "4", WED)  # 當天來不及
+        self.assertNotIn("total_hours", prep_goal("準備：Demo", "2026-12-22", "auto", WED).args)
+
+        def check(client):
+            r = client.post("/api/chat", json={"message": f"{day(6)[5:].replace('-', '/')} 14:00-16:00 專題Demo"}).json()
+            item, = r["pending"]
+            self.assertEqual(item["prep"]["due"], day(6))
+            r = client.post("/api/prep", json={"title": item["prep"]["title"], "due": item["prep"]["due"], "hours": "4"}).json()
+            self.assertTrue(r["ok"], r)
+            self.assertEqual(r["item"]["args"]["total_hours"], 4)
+            self.assertEqual(r["state"]["goals"], [])  # 還沒確認
+            for pid in (item["id"], r["item"]["id"]):
+                self.assertTrue(client.post("/api/confirm", json={"id": pid, "approve": True}).json()["ok"])
+            st = client.get("/api/state").json()
+            st = st.get("state", st)
+            goal, = st["goals"]
+            self.assertEqual((goal["title"], goal["due"]), ("準備：專題Demo", day(6)))
+            prep = [x for x in st["sessions"] if x["goal_id"] == goal["id"]]
+            self.assertTrue(prep and all(x["date"] < day(6) for x in prep))  # 準備時段都在 Demo 之前
+        self.run_app(blank(), check)
+
+    def test_stage_preview_shows_dates_without_writing(self):
+        def check(client):
+            args = {"title": "生命故事", "type": "deadline", "due": day(6), "total_hours": 3,
+                    "stages": [{"title": "撰寫", "hours": 2}, {"title": "校稿", "hours": 1}]}
+            r = client.post("/api/preview", json={"tool": "add_goal", "args": args}).json()
+            self.assertTrue(r["ok"], r)
+            plan = r["plan"]
+            self.assertEqual([x["title"] for x in plan["stages"]], ["撰寫", "校稿"])
+            self.assertTrue(all(x["start"] and x["end"] < day(6) for x in plan["stages"]))
+            self.assertAlmostEqual(sum((int(x["end"][:2]) * 60 + int(x["end"][3:]) - int(x["start"][:2]) * 60 - int(x["start"][3:]))
+                                       for x in plan["sessions"]) / 60, 3)
+            self.assertTrue(all(x["date"] < day(6) for x in plan["sessions"]))
+            st = client.get("/api/state").json()
+            self.assertEqual(st.get("state", st)["goals"], [])  # 只是試排
+            bad = client.post("/api/preview", json={"tool": "delete_goal", "args": {"goal_id": "g1"}})
+            self.assertEqual(bad.status_code, 400)
+        self.run_app(blank(), check)
+
+    def test_event_detail_question_answers_from_calendar(self):
+        data = blank()
+        data["events"].append({"id": "e9", "title": "專題驗收", "kind": "event", "date": day(5), "start": "12:00",
+                               "end": "12:30", "place": "SL245", "participants": ["黃", "蘇"], "priority": "normal",
+                               "notes": "", "repeat": "none", "buffer_minutes": 20})
+
+        def check(client):
+            r = client.post("/api/chat", json={"message": "我專題驗收地點在哪"}).json()
+            self.assertIn("SL245", r["reply"])
+            self.assertIn("12:00–12:30", r["reply"])
+            self.assertIs(r.get("llm"), False)  # 不用 AI
+            r = client.post("/api/chat", json={"message": "專題驗收跟誰一起"}).json()
+            self.assertIn("黃、蘇", r["reply"])
+        self.run_app(data, check)
 
     def test_quick_endpoint_follow_up_and_agenda(self):
         data = blank()

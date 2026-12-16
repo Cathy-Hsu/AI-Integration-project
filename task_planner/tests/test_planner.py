@@ -663,3 +663,72 @@ class SchedulePropertyTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DaysPerWeekTest(unittest.TestCase):
+    """每週目標可以選「每週幾天」：一天最多一段、平均分散；不選就跟以前一樣只看每週總時數。"""
+
+    def week(self, d):
+        t = core.get_today(d["settings"])
+        ws, we = core.week_range(t)
+        return t, [s for s in d["sessions"] if ws <= s["date"] <= we and s["goal_id"] == "g1"]
+
+    def test_one_session_per_day_spread_out(self):
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "運動", "type": "weekly", "weekly_hours": 3, "days_per_week": 3})
+        ops.replan(d)
+        t, ss = self.week(d)
+        dates = [s["date"] for s in ss]
+        self.assertEqual(len(dates), 3)
+        self.assertEqual(len(set(dates)), 3)  # 一天一段
+        self.assertTrue(all(core.session_hours(s) == 1 for s in ss))
+        gaps = [(date.fromisoformat(b) - date.fromisoformat(a)).days for a, b in zip(dates, dates[1:])]
+        self.assertTrue(all(g >= 2 for g in gaps), dates)  # 不會連著擠在一起
+        p = core.goal_progress(d, d["goals"][0], t)
+        self.assertEqual(p["week"]["days_target"], 3)
+        self.assertIn("0 / 3 天", p["forecast"])
+
+    def test_daily_and_validation(self):
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "背單字", "type": "weekly", "weekly_hours": 3.5, "days_per_week": 7})
+        ops.replan(d)
+        t, ss = self.week(d)
+        remaining = 7 - t.weekday()
+        self.assertEqual(len({s["date"] for s in ss}), remaining)
+        with self.assertRaises(ValueError):
+            ops.apply(d, "update_goal", {"goal_id": "g1", "weekly_hours": 2})  # 7 天每次不到 30 分鐘
+        ops.apply(d, "update_goal", {"goal_id": "g1", "days_per_week": 0})  # 改回不限天數
+        self.assertNotIn("days_per_week", d["goals"][0])
+        with self.assertRaises(ValueError):
+            ops.apply(d, "add_goal", {"title": "報告", "type": "deadline", "due": day(10), "days_per_week": 3})
+
+    def test_switching_existing_goal_reshapes_future_sessions(self):
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "運動", "type": "weekly", "weekly_hours": 3})
+        ops.replan(d)
+        ops.apply(d, "update_goal", {"goal_id": "g1", "days_per_week": 3})
+        ops.replan(d)
+        t = core.get_today(d["settings"])
+        nxt = t + timedelta(days=7 - t.weekday())
+        ss = [s for s in d["sessions"] if s["goal_id"] == "g1" and nxt.isoformat() <= s["date"] <= (nxt + timedelta(days=6)).isoformat()]
+        self.assertEqual(sorted(core.session_hours(s) for s in ss), [1, 1, 1])
+        self.assertEqual(len({s["date"] for s in ss}), 3)
+
+
+class DailyReportWordingTest(unittest.TestCase):
+    """日報：還沒到的日子是預告，不能說「沒做到」；今天還沒回報的提醒按已完成；過去沒回報的才算沒做到。"""
+
+    def test_future_today_and_past(self):
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "讀計概", "type": "deadline", "due": day(10), "total_hours": 8})
+        ops.replan(d)
+        t = core.get_today(d["settings"])
+        future = core.daily_report(d, t + timedelta(days=1))["text"]
+        self.assertIn("預告", future)
+        self.assertNotIn("沒做到", future)
+        today = core.daily_report(d, t)["text"]
+        self.assertIn("還沒回報", today)
+        self.assertNotIn("沒做到", today)
+        d["settings"]["today"] = (t + timedelta(days=1)).isoformat()  # 隔天再看昨天：沒回報＝沒做到
+        past = core.daily_report(d, t)["text"]
+        self.assertIn("沒做到", past)

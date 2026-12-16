@@ -31,6 +31,12 @@ SINGLE = re.compile(rf"(?P<p>{PERIOD})?\s*(?P<h>{NUM})(?:[:：](?P<m>\d{{2}})|(?
 LENGTH = re.compile(r"(\d+(?:\.\d+)?|[一兩二三四五六七八九十半]+)\s*(?:個)?(?:半)?\s*(小時|hr|h|分鐘|分)(?![a-z])", re.I)
 WEEKLY_GOAL = re.compile(r"每(?:個)?(?:週|周|星期|禮拜)(?![一二三四五六日天1-7])")
 WEEKLY_EVENT = sm.WEEKDAY
+# 習慣：「每天運動 30 分鐘」「每週運動 3 次、每次 1 小時」「一週 5 天背單字 30 分」→ 每週目標＋每週幾天
+DAILY = re.compile(r"每(?:一)?(?:天|日)")
+WEEK_TIMES = re.compile(r"(?P<head>(?:每|一)(?:個)?(?:週|周|星期|禮拜))(?P<mid>[^\d一二兩三四五六七，,。]{0,8}?)"
+                        r"(?P<n>\d|[一二兩三四五六七])\s*(?:次|天)")
+EACH = re.compile(r"每(?:次|天|日|一次)")
+TOTAL = re.compile(r"總共|一共|共")
 
 # 追問時間時，使用者回「這是要做的事、12/20 截止、要花 2 小時」：改成目標（截止日＋時數），不用 AI
 TASK_REPLY = re.compile(r"要做的事|要做|做完|寫完|完成|截止|期限|要花|花\s*\d|準備|目標|不是行程|沒有固定|不用固定|任務")
@@ -43,6 +49,45 @@ FILLER = re.compile(r"^(?:請|幫我|替我|麻煩|新增|加入|加上|安排|�
 WITH = re.compile(r"(?:跟|和|與|同)\s*([^\s，,。:：]{1,30}?)\s*(?:一起|一同)")
 NAME_SPLIT = re.compile(r"[、,，/]|和|跟|與|及|還有")
 NOT_NAME = {"我", "自己", "大家", "我們", "他們", "她們", "別人", "同學", "朋友"}
+
+
+# 有固定時間、但前面通常還要花時間準備的行程（Demo、考試、報告…）：確認卡片上順便問要不要排準備時間
+NEEDS_PREP = re.compile(r"考|測驗|期中|期末|demo|驗收|報告|發表|簡報|口試|面試|比賽|競賽|檢定|答辯|上台|展演|成果展", re.I)
+PREP_HOURS = [("2", "2 小時"), ("4", "4 小時"), ("6", "6 小時"), ("auto", "讓系統估")]
+
+
+def prep_offer(tool: str, args: dict[str, Any]) -> dict[str, Any] | None:
+    """新增單次行程、名稱像要準備的事 → 回傳要問的「準備時間」選項；其他情況 None。
+    準備目標的截止日＝行程當天（讀書時段只會排在截止日之前，所以會在前幾天做完）。"""
+    title = str(args.get("title") or "")
+    if (tool != "add_event" or args.get("repeat") == "weekly" or args.get("kind") == "class"
+            or not args.get("date") or not NEEDS_PREP.search(title) or PREP.search(title)):
+        return None
+    return {"title": f"準備：{title}"[:40], "event": title, "due": args["date"],
+            "choices": [{"label": label, "value": v} for v, label in PREP_HOURS]}
+
+
+def prep_goal(title: str, due: str, hours: str, today: date) -> Draft:
+    """使用者在卡片上選了準備時數 → 一個截止在行程當天的目標草稿（一樣要再確認）。"""
+    title = re.sub(r"\s+", " ", str(title or "")).strip()[:40]
+    try:
+        day = date.fromisoformat(str(due))
+    except ValueError:
+        raise ValueError("日期格式有誤，請重新輸入。") from None
+    if not title:
+        raise ValueError("名稱不能是空的。")
+    if day <= today:
+        raise ValueError("這個行程是今天或已經過了，來不及排準備時間。")
+    args: dict[str, Any] = {"title": title, "type": "deadline", "due": day.isoformat()}
+    if hours != "auto":
+        try:
+            h = float(hours)
+        except (TypeError, ValueError):
+            raise ValueError("請選一個準備時數。") from None
+        if not 0.5 <= h <= 300:
+            raise ValueError("時數要在 0.5～300 小時之間。")
+        args["total_hours"] = round(h * 2) / 2
+    return Draft("add_goal", args, [])
 
 
 def people(raw: Any) -> list[str]:
@@ -83,7 +128,7 @@ class Draft:
     sure: bool = True  # 句型很明確（有時間、時數或「準備／交報告」）；聊天裡只接手有把握的句子，其餘交給助理
 
     FIELDS = {"add_event": {"title", "kind", "date", "start", "end", "repeat", "weekday", "participants"},
-              "add_goal": {"title", "type", "due", "total_hours", "weekly_hours"}}
+              "add_goal": {"title", "type", "due", "total_hours", "weekly_hours", "days_per_week"}}
     EXTRA = {"hint"}  # 只給追問用（例如使用者說「下午」但沒說幾點），不送進工具
     ASK = {"title": "要叫什麼名字？", "date": "是哪一天？", "time": "幾點到幾點？（例如 15:00-17:00、下午3點到5點）",
            "period": "是上午還是下午／晚上？", "due": "截止日是哪一天？", "intent": "要怎麼處理這件事？",
@@ -127,6 +172,10 @@ class Draft:
         a = self.args
         if self.action == "add_goal":
             if a.get("type") == "weekly":
+                n = int(a.get("days_per_week") or 0)
+                if n:
+                    per = max(0.5, round(float(a.get("weekly_hours", 3)) / n * 2) / 2)
+                    return f"新增每週目標「{a.get('title', '?')}」{'每天' if n == 7 else f'每週 {n} 天'}、每次 {per * 60:g} 分鐘"
                 return f"新增每週目標「{a.get('title', '?')}」每週 {a.get('weekly_hours', 3):g} 小時"
             hours = f"，共 {a['total_hours']:g} 小時" if a.get("total_hours") else "（時數自動估）"
             return f"新增目標「{a.get('title', '?')}」{_md(a.get('due', ''))} 截止{hours}"
@@ -342,6 +391,8 @@ class QuickAddParser:
         return d
 
     def _parse(self, text: str) -> Draft | None:
+        if (DAILY.search(text) or WEEK_TIMES.search(text)) and LENGTH.search(text):
+            return self._habit(text)
         if WEEKLY_GOAL.search(text) and not sm.WEEKDAY.search(text):
             return self._weekly_goal(text)
         if sm.WEEKDAY.search(text):
@@ -369,6 +420,25 @@ class QuickAddParser:
         if EXAM.search(text):
             return Draft("add_goal", args, [*missing, "intent"], sure=False)  # 「6/20 期末考」：準備它？還是只記考試那天？
         return Draft("add_event", {"title": title, "kind": "event", "date": day.isoformat()}, [*missing, "time"], sure=False)
+
+    def _habit(self, text: str) -> Draft | None:
+        """每週目標＋每週幾天。時數前面有「每次／每天」或句子是「每天…」→ 那是一次的長度；否則是一週總共。"""
+        times = WEEK_TIMES.search(text)
+        days = 7 if not times else int(_num(times["n"]))
+        if not 1 <= days <= 7:
+            return None
+        hours = LENGTH.search(text)
+        value = _num(hours[1]) / (60 if hours[2] in ("分鐘", "分") else 1)
+        # 「每週 3 次、1 小時」通常是一次 1 小時；寫了「總共／共」才是一週加起來
+        each = not times or not TOTAL.search(text)
+        weekly = value * days if each else value
+        rest = WEEK_TIMES.sub(lambda m: " " + m["mid"] + " ", text)  # 「每週運動 3 次」→ 留下「運動」
+        for pattern in (DAILY, EACH, TOTAL, LENGTH, WEEKLY_GOAL):
+            rest = pattern.sub(" ", rest)
+        title = self._title(rest, "")
+        title = re.sub(r"^(?:要|想|至少|固定)+", "", title)
+        args = {"title": title, "type": "weekly", "weekly_hours": max(0.5, round(weekly * 2) / 2), "days_per_week": days}
+        return Draft("add_goal", args, [] if title else ["title"])
 
     def _weekly_goal(self, text: str) -> Draft | None:
         hours = LENGTH.search(text)
@@ -436,11 +506,13 @@ class PlanExtractor:
             f"今天是 {self.today.isoformat()}（週{WD[self.today.weekday()]}）。日期對照表（禮拜、星期、週都一樣）："
             f"{self.calendar_table()}。\n"
             "把下面使用者的話拆成要加進行事曆或目標的事項，只回 JSON：{\"items\":[…]}，不要其他文字。\n"
-            "每一項二選一：\n"
+            "每一項三選一：\n"
             "1. 時間固定的事（考試、Demo、驗收、上課、約會）：{\"type\":\"event\",\"title\":\"…\",\"kind\":\"exam 或 event\","
             "\"date\":\"YYYY-MM-DD\",\"start\":\"HH:MM 或 null\",\"end\":\"HH:MM 或 null\",\"hint\":\"沒講幾點時，原文的時段字（例如 下午），否則空字串\","
             "\"with\":[\"原文提到一起參加的人名，沒有就空陣列\"]}\n"
             "2. 要花時間準備或完成、沒有固定時間的事（讀書、做系統、寫紀錄表／報告／作業／心得／故事）：{\"type\":\"goal\",\"title\":\"…\",\"due\":\"YYYY-MM-DD\",\"hours\":數字或 null}\n"
+            "3. 沒有期限、每天或每週固定做的習慣（每天運動 30 分鐘、每週跑步 3 次）：{\"type\":\"habit\",\"title\":\"…\","
+            "\"days_per_week\":1 到 7 或 null（每天＝7；只說每週幾小時就填 null）,\"minutes\":每次幾分鐘或 null,\"weekly_hours\":一週總時數或 null}\n"
             "規則：說「某天要交／要寫／要做」某份東西（紀錄表、報告、作業、故事）是 goal，那天是 due，不是 event；日期一定從對照表抄；使用者沒說的時間填 null，不要自己猜；「早九」是 09:00 開始、「中午」是 12:00 開始；"
             "「再下個禮拜一」的「再」是「然後」，等於下週一，寫「下下週」才是下下週；同一句話接在某天後面的事都是那一天；要考試又說要讀幾小時，就同時列 event 和 goal（goal 的 due 是考試那天）；"
             "同一天用「跟、和、還有」連在一起的事合成一項（例如「教學伴後測紀錄表跟生命故事」是一項）；"
@@ -453,6 +525,25 @@ class PlanExtractor:
         except ValueError:
             return None
         return d.isoformat() if self.today <= d <= self.today + timedelta(days=120) else None
+
+    @staticmethod
+    def _habit(title: str, raw: dict) -> Draft | None:
+        def num(key: str) -> float | None:
+            try:
+                v = float(raw.get(key))
+            except (TypeError, ValueError):
+                return None
+            return v if v > 0 else None
+        days, minutes, weekly = num("days_per_week"), num("minutes"), num("weekly_hours")
+        days = int(days) if days and 1 <= days <= 7 else None
+        if days and minutes:
+            weekly = days * minutes / 60
+        if not weekly or not 0.5 <= weekly <= 40:
+            return None
+        args: dict[str, Any] = {"title": title, "type": "weekly", "weekly_hours": round(weekly * 2) / 2}
+        if days and weekly / days >= 0.5:
+            args["days_per_week"] = days
+        return Draft("add_goal", args, [] if title else ["title"])
 
     def drafts(self, data: Any) -> list[Draft]:
         items = data.get("items") if isinstance(data, dict) else None
@@ -472,6 +563,10 @@ class PlanExtractor:
                 except (TypeError, ValueError):
                     pass
                 d = Draft("add_goal", args, [f for f, gap in (("title", not title), ("due", not due)) if gap])
+            elif raw.get("type") == "habit":
+                d = self._habit(title, raw)
+                if not d:
+                    continue
             elif raw.get("type") == "event":
                 day = self._iso(raw.get("date"))
                 start = str(raw.get("start") or "")

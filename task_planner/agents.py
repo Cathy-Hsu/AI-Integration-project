@@ -154,6 +154,8 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 want = " ".join(str(want).split())[:40]
             if k in ("total_hours", "weekly_hours"):
                 want = round(float(want) * 2) / 2
+            if k == "days_per_week":
+                want = int(want or 0) or None  # 0＝不限天數（欄位會被拿掉）
             if k == "weekday" and isinstance(want, str) and want.isdigit():
                 want = int(want)
             if k == "repeat" and want == "none":
@@ -241,6 +243,10 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
         return f"把 {len(args.get('events') or [])} 個行程加入行事曆"
     if tool == "add_goal":
         if args.get("type") == "weekly":
+            n = int(args.get("days_per_week") or 0)
+            if n:
+                per = max(0.5, round(float(args.get("weekly_hours", 3)) / n * 2) / 2)
+                return f"新增每週目標「{args.get('title', '')}」：{'每天' if n == 7 else f'每週 {n} 天'}、每次 {per * 60:g} 分鐘"
             return f"新增每週目標「{args.get('title', '')}」：每週 {args.get('weekly_hours', 3)} 小時"
         stages = "→".join(str(s.get("title") if isinstance(s, dict) else s) for s in args.get("stages") or [])
         return (f"新增目標「{args.get('title', '')}」（{args.get('due', '')} 截止"
@@ -286,7 +292,7 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
 FIELD_NAMES = {"title": "名稱", "kind": "類型", "date": "日期", "due": "截止日", "start": "開始", "end": "結束",
                "buffer_minutes": "行程後保留時間（分鐘）",
                "weekday": "星期", "place": "地點", "notes": "備註", "priority": "優先度", "participants": "參與者",
-               "total_hours": "總時數", "weekly_hours": "每週時數", "done": "完成", "scope": "範圍", "familiarity": "熟悉程度",
+               "total_hours": "總時數", "weekly_hours": "每週時數", "days_per_week": "每週天數", "done": "完成", "scope": "範圍", "familiarity": "熟悉程度",
                "weekday_hours": "平日時數", "weekend_hours": "週末時數", "max_goal_hours_per_day": "單一目標每日上限",
                "session_minutes": "每段分鐘", "weekday_window": "平日時間", "weekend_window": "週末時間",
                "weekday_windows": "平日空檔", "weekend_windows": "週末空檔", "blocked_ranges": "不能讀書的日期區間",

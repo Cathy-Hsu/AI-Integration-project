@@ -313,7 +313,7 @@ def estimate_goal(data: dict, title: str, kind: str | None, scope: str, familiar
 def add_goal(data: dict, title: str, type: str = "deadline", due: str = "", total_hours: float | None = None,
              weekly_hours: float | None = None, priority: str = "normal", notes: str = "",
              stages: list[Any] | None = None, fixed_due: bool | None = None, kind: str | None = None,
-             scope: str = "", familiarity: str = "normal") -> str:
+             scope: str = "", familiarity: str = "normal", days_per_week: int | None = None) -> str:
     if type not in core.GOAL_TYPES:
         raise ValueError("type 必須是 deadline（有截止日）或 weekly（每週目標）")
     g: dict[str, Any] = {"id": _new_id(data, "g"), "title": _title(title), "type": type,
@@ -332,20 +332,47 @@ def add_goal(data: dict, title: str, type: str = "deadline", due: str = "", tota
         g["total_hours"] = _hours(total_hours if total_hours is not None else default, 0.5, 300, "total_hours")
         # 考試類的日期通常改不了（多益、期中考），每週回顧就不會建議延後
         g["fixed_due"] = bool(g["kind"] == "exam" if fixed_due is None else fixed_due)
+        if days_per_week:
+            raise ValueError("「每週幾天」只能用在每週目標。")
     else:
         g["weekly_hours"] = _hours(weekly_hours if weekly_hours is not None else 3, 0.5, 40, "weekly_hours")
+        _set_days(g, days_per_week)
     g["stages"] = _stages(stages, g, t, data.get("history"))
     data["goals"].append(g)
     if type == "weekly":
-        return f"已新增每週目標 {g['id']}「{g['title']}」：每週 {g['weekly_hours']:g} 小時。"
+        return f"已新增每週目標 {g['id']}「{g['title']}」：{weekly_text(g)}。"
     names = "→".join(s["title"] for s in g["stages"])
     return f"已新增目標 {g['id']}「{g['title']}」（{core.md(g['due'])} 截止，共 {g['total_hours']:g} 小時）：{names}。"
+
+
+def _set_days(g: dict, days: Any) -> None:
+    """每週目標的「每週幾天」：1–7 天、每次至少 30 分鐘；0 或空白＝不限天數（只看每週總時數）。"""
+    if days in (None, "", 0, "0"):
+        g.pop("days_per_week", None)
+        return
+    try:
+        n = int(days)
+    except (TypeError, ValueError):
+        raise ValueError("days_per_week 要是 1–7 的整數（0＝不限天數）") from None
+    if not 1 <= n <= 7:
+        raise ValueError("days_per_week 要是 1–7 的整數（0＝不限天數）")
+    if float(g["weekly_hours"]) / n < 0.5:
+        raise ValueError(f"每週 {g['weekly_hours']:g} 小時分成 {n} 天，每次不到 30 分鐘；請減少天數或增加時數。")
+    g["days_per_week"] = n
+
+
+def weekly_text(g: dict) -> str:
+    if g.get("days_per_week"):
+        n = int(g["days_per_week"])
+        return f"{'每天' if n == 7 else f'每週 {n} 天'}、每次 {core.per_day_hours(g) * 60:g} 分鐘"
+    return f"每週 {g['weekly_hours']:g} 小時"
 
 
 def update_goal(data: dict, goal_id: str, title: str | None = None, due: str | None = None,
                 total_hours: float | None = None, weekly_hours: float | None = None, priority: str | None = None,
                 notes: str | None = None, done: bool | None = None, fixed_due: bool | None = None,
-                kind: str | None = None, scope: str | None = None, familiarity: str | None = None) -> str:
+                kind: str | None = None, scope: str | None = None, familiarity: str | None = None,
+                days_per_week: int | None = None) -> str:
     g = find_goal(data, goal_id)
     if kind is not None and g["type"] == "deadline":
         g["kind"] = _kind(kind, g["title"])
@@ -369,10 +396,19 @@ def update_goal(data: dict, goal_id: str, title: str | None = None, due: str | N
     if g["type"] == "weekly":
         if weekly_hours is not None:
             g["weekly_hours"] = _hours(weekly_hours, 0.5, 40, "weekly_hours")
+        if days_per_week is not None or weekly_hours is not None:
+            before = (g.get("days_per_week"), g["weekly_hours"])
+            _set_days(g, g.get("days_per_week") if days_per_week is None else days_per_week)
+            if g.get("days_per_week") and (g.get("days_per_week"), g["weekly_hours"]) != before or \
+                    before[0] and not g.get("days_per_week"):
+                # 分配方式改了：這個目標未來沒固定的時段拿掉，重排時照新的方式（每天一段／每週總量）排
+                t_iso = today(data).isoformat()
+                data["sessions"] = [s for s in data["sessions"] if not (
+                    s["goal_id"] == g["id"] and s["status"] == "planned" and s["date"] > t_iso and not s.get("pinned"))]
         if due or total_hours is not None:
             raise ValueError("每週目標沒有截止日與總時數，請改 weekly_hours。")
     else:
-        if weekly_hours is not None:
+        if weekly_hours is not None or days_per_week:
             raise ValueError("有截止日的目標請改 total_hours 或 due。")
         if total_hours is not None:
             g["total_hours"] = _hours(total_hours, 0.5, 300, "total_hours")
@@ -944,9 +980,20 @@ def simulate(data: dict, action: str, args: dict[str, Any]) -> dict[str, Any]:
     errors = [i for i in new if i["level"] == "error"]
     verdict = "ok" if not new else "worse" if errors else "warn"
     ch = core.diff_sessions(data["sessions"], trial["sessions"], trial["goals"], today(trial))
-    return {"valid": True, "message": message, "verdict": verdict, "new_issues": new, "resolved_issues": resolved,
-            "sessions_added": len(fa - fb), "sessions_removed": len(fb - fa), "moves": ch["moves"],
-            "added": ch["added"], "removed": ch["removed"]}
+    out = {"valid": True, "message": message, "verdict": verdict, "new_issues": new, "resolved_issues": resolved,
+           "sessions_added": len(fa - fb), "sessions_removed": len(fb - fa), "moves": ch["moves"],
+           "added": ch["added"], "removed": ch["removed"]}
+    # 新增目標／改階段：附上這個目標每個階段實際會排在哪幾天（階段視窗可以即時預覽日期）
+    gid = args.get("goal_id") if action == "set_goal_stages" else trial["goals"][-1]["id"] if action == "add_goal" else None
+    if gid:
+        g = next(x for x in trial["goals"] if x["id"] == gid)
+        out["goal_plan"] = {
+            "stages": [{"title": st["title"], "hours": st.get("hours"), "start": st.get("start"), "end": st.get("end")}
+                       for st in g.get("stages") or []],
+            "sessions": [{"stage": x.get("stage"), "date": x["date"], "start": x["start"], "end": x["end"]}
+                         for x in trial["sessions"] if x["goal_id"] == gid and x["status"] == "planned" and x["date"] >= t_iso],
+            "shortfall": (trial.get("plan") or {}).get("shortfall", {}).get(gid, 0)}
+    return out
 
 
 # ---------- 存檔前檢查（新增／修改行程的當下就告訴使用者撞到什麼） ----------

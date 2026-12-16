@@ -501,24 +501,28 @@ def delete_event(event_id: str) -> str:
 def add_goal(title: str, type: str = "deadline", due: str = "", total_hours: float | None = None,
              weekly_hours: float | None = None, priority: str = "normal", notes: str = "",
              stages: list[dict[str, Any]] | None = None, kind: str = "", scope: str = "",
-             familiarity: str = "normal") -> str:
+             familiarity: str = "normal", days_per_week: int | None = None) -> str:
     """新增目標，系統會自動排進空檔。type="deadline"：有截止日（due）；kind 是 exam／report／other；
     scope 是範圍（例如「Ch7–Ch12」），有範圍時總時數會依使用者過去的速度估算；familiarity 是 good／normal／weak；
-    stages 可給 3～5 個階段 [{title, hours}]。type="weekly"：每週要做 weekly_hours 小時（例如運動）。"""
+    stages 可給 3～5 個階段 [{title, hours}]。type="weekly"：每週要做 weekly_hours 小時（例如運動）；
+    選填 days_per_week（1–7）表示要分成每週幾天、每天一段（例如每天運動 30 分鐘＝weekly_hours 3.5、days_per_week 7），
+    不填就只看每週總時數。"""
     return write("add_goal", args_of(title=title, type=type, due=due or None, total_hours=total_hours,
                                      weekly_hours=weekly_hours, priority=priority, notes=notes, stages=stages,
-                                     kind=kind or None, scope=scope or None, familiarity=familiarity))
+                                     kind=kind or None, scope=scope or None, familiarity=familiarity,
+                                     days_per_week=days_per_week))
 
 
 @mcp.tool()
 def update_goal(goal_id: str, title: str | None = None, due: str | None = None, total_hours: float | None = None,
                 weekly_hours: float | None = None, priority: str | None = None, notes: str | None = None,
                 done: bool | None = None, kind: str | None = None, scope: str | None = None,
-                familiarity: str | None = None) -> str:
-    """修改目標（截止日、總時數、每週時數、優先度、種類、範圍、熟悉程度、標記完成）。"""
+                familiarity: str | None = None, days_per_week: int | None = None) -> str:
+    """修改目標（截止日、總時數、每週時數、每週天數、優先度、種類、範圍、熟悉程度、標記完成）。
+    days_per_week 只用於每週目標：1–7＝每週幾天、每天一段；0＝不限天數，只看每週總時數。"""
     return write("update_goal", args_of(goal_id=goal_id, title=title, due=due, total_hours=total_hours,
                                         weekly_hours=weekly_hours, priority=priority, notes=notes, done=done,
-                                        kind=kind, scope=scope, familiarity=familiarity))
+                                        kind=kind, scope=scope, familiarity=familiarity, days_per_week=days_per_week))
 
 
 @mcp.tool()

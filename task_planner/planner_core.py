@@ -42,17 +42,20 @@ TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 STAGE_TEMPLATES = {
     "exam": [("整理重點", 3), ("題型練習", 3), ("模擬考", 2), ("錯題檢討", 2)],
     "report": [("確認題目、找資料", 3), ("整理大綱", 2), ("寫初稿", 4), ("修改與定稿", 2)],
+    "demo": [("把要展示的功能做完", 5), ("排練、準備講稿", 2), ("最後檢查", 1)],
     "default": [("準備", 2), ("主要進行", 5), ("收尾檢查", 2)],
 }
 EXAM_WORDS = re.compile(r"考|測驗|期中|期末|多益|toeic|ielts|托福|toefl|檢定|證照|日檢|jlpt|全民英檢|gept|國考|"
                         r"exam|midterm|final|quiz|test", re.I)
 # 「作業系統」是課名不是作業；「期末報告」是報告不是考試 → 報告關鍵字先比
 REPORT_WORDS = re.compile(r"報告|作業(?!系統)|專題|論文|企劃|簡報|心得|project|paper|report|essay|homework", re.I)
+# Demo、驗收、發表、面試這類「到時要上台展示」的事（只從名稱猜；比報告、考試優先）
+DEMO_WORDS = re.compile(r"demo|驗收|發表|口試|面試|答辯|比賽|競賽|上台|展演|成果展|pitch", re.I)
 KIND_FLAVOR = {"exam": "exam", "report": "report", "other": "default"}
 FAMILIARITY = {"good": 0.6, "normal": 1.0, "weak": 1.6}  # 很熟／普通／不太熟 → 每單元時數倍率
 FAMILIARITY_LABEL = {"good": "很熟", "normal": "普通", "weak": "不太熟"}
-UNIT_RATE = {"exam": 1.5, "report": 2.0, "default": 1.5}  # 沒有紀錄時，每章／每單元的預設時數
-DEFAULT_TOTAL = {"exam": 20.0, "report": 12.0, "default": 10.0}
+UNIT_RATE = {"exam": 1.5, "report": 2.0, "demo": 2.0, "default": 1.5}  # 沒有紀錄時，每章／每單元的預設時數
+DEFAULT_TOTAL = {"exam": 20.0, "report": 12.0, "demo": 8.0, "default": 10.0}
 
 
 # ---------- 基本工具 ----------
@@ -115,6 +118,8 @@ def planning_credit(s: dict) -> float:
 
 def goal_flavor(title: str, kind: str | None = None) -> str:
     """目標種類：使用者選的 kind 優先；沒選才從名稱猜。"""
+    if kind in (None, "", "other") and DEMO_WORDS.search(title):
+        return "demo"  # 「其他」類裡的 Demo、驗收、面試：用展示專用的階段
     if kind in KIND_FLAVOR:
         return KIND_FLAVOR[kind]
     if REPORT_WORDS.search(title):
@@ -584,6 +589,16 @@ def _plan(data: dict, stable: bool) -> dict:
             placed += length
         return placed / 60
 
+    def fits(g: dict, d: date, length: int) -> bool:
+        """這天放得下一整段 length 分鐘嗎（每天上限、單一目標上限、要有連續的空檔）。"""
+        iso = ensure_day(d)
+        if min(capacity_minutes(st, d) - used[iso], cap_goal - goal_day[(g["id"], iso)]) < length:
+            return False
+        lo, hi = window(st, d)
+        if d == today:
+            lo = max(lo, today_floor, now if now is not None else lo)
+        return first_fit(lo, hi, occ[iso], length) is not None
+
     def hours_where(gid: str, cond) -> float:
         return sum(session_hours(s) for s in kept + new if s["goal_id"] == gid and cond(s))
 
@@ -624,7 +639,32 @@ def _plan(data: dict, stable: bool) -> dict:
             already = done_where(g["id"], in_week) + hours_where(
                 g["id"], lambda s: in_week(s) and s["status"] == "planned" and s["date"] >= t_iso)
             need = float(g["weekly_hours"]) - already
-            if need >= 0.5:
+            if g.get("days_per_week"):
+                # 「每週 N 天、每次 M 分鐘」：一天最多一段，沒排過的日子平均挑，不會全擠在週末
+                per = per_day_hours(g)
+                have = {s["date"] for s in kept + new if s["goal_id"] == g["id"] and in_week(s)
+                        and s["status"] in ("planned", "done", "partial")}
+                free = [d for d in days if d.isoformat() not in have]
+                # 這週已經過去的日子補不回來：最多排到剩下的天數，不算「空檔不夠」
+                want = min(int(g["days_per_week"]) - len(have), round(need / per) if need >= 0.5 else 0, len(free))
+                ok = [d for d in free if fits(g, d, int(round(per * 60)))]  # 放得下一整段的日子才排，不留零碎段
+                taken = {date.fromisoformat(x) for x in have}
+                got = 0
+                for d in spread(ok, want):
+                    if place(g, per, [d]) >= per - 0.01:
+                        got += 1
+                        taken.add(d)
+                while got < want:  # 平均挑的日子臨時排不下：從剩下的日子挑離已排日子最遠的
+                    rest = [d for d in ok if d not in taken]
+                    if not rest:
+                        break
+                    d = max(rest, key=lambda x: (min((abs((x - y).days) for y in taken), default=7), -x.toordinal()))
+                    taken.add(d)
+                    if place(g, per, [d]) >= per - 0.01:
+                        got += 1
+                if got < want and w == 0:
+                    shortfall[g["id"]] = round((want - got) * per, 1)
+            elif need >= 0.5:
                 short = need - place(g, need, days)
                 if short >= 0.5 and w == 0:
                     shortfall[g["id"]] = round(short, 1)
@@ -846,12 +886,32 @@ def goal_progress(data: dict, g: dict, today: date) -> dict:
     else:
         out["percent"] = min(100, round(week_done / week_target * 100)) if week_target else 0
         out["forecast"] = f"這週 {week_done:g} / {week_target:g} 小時"
+        if g.get("days_per_week"):
+            n = int(g["days_per_week"])
+            done_days = len({s["date"] for s in in_week if s["status"] in ("done", "partial")})
+            out["week"]["days_target"], out["week"]["days_done"] = n, done_days
+            out["percent"] = min(100, round(done_days / n * 100))
+            out["forecast"] = f"這週 {done_days} / {n} 天（每次 {per_day_hours(g) * 60:g} 分鐘）"
         out["status"] = "risk" if shortfall else "behind" if week_missed else "ok"
     return out
 
 
 SHOWN = ("planned", "done", "partial", "missed")  # 回顧與統計保留「沒做」的歷史紀錄。
 CALENDAR_STATUSES = ("planned", "done", "partial")
+
+
+def per_day_hours(g: dict) -> float:
+    """每週 N 天的目標，每次要排多久（以 30 分鐘為單位）。"""
+    return max(0.5, round_half(float(g["weekly_hours"]) / int(g["days_per_week"])))
+
+
+def spread(days: list[date], k: int) -> list[date]:
+    """從 days 平均挑 k 天（例如 7 天挑 3 天 → 一、三、五／六），挑剩的不回傳。"""
+    if k <= 0 or not days:
+        return []
+    if k >= len(days):
+        return list(days)
+    return [days[min(len(days) - 1, round(i * len(days) / k))] for i in range(k)]
 
 
 def calendar_sessions(data: dict, day: date) -> list[dict]:
@@ -983,17 +1043,24 @@ def daily_report(data: dict, day: date) -> dict:
     nxt = sorted((s for s in data["sessions"] if s["date"] == tomorrow.isoformat() and s["status"] == "planned"
                   and s["goal_id"] in goals), key=lambda s: s["start"])
     evs = events_on(data["events"], day)
-    lines = [f"Bloomly 日報 {md(iso)}", ""]
-    lines.append(f"讀書：完成 {done_h:g} / {plan_h:g} 小時" + (f"（{round(done_h / plan_h * 100)}%）" if plan_h else ""))
-    lines += ["  " + _session_line(s, goals) for s in ss] or ["  今天沒有排讀書"]
+    t_iso = get_today(data["settings"]).isoformat()
+    future = iso > t_iso  # 還沒到的日子：只是預告，不能說「沒做到」
+    lines = [f"Bloomly 日報 {md(iso)}" + ("（預告）" if future else ""), ""]
+    lines.append(f"讀書：預計 {plan_h:g} 小時" if future else
+                 f"讀書：完成 {done_h:g} / {plan_h:g} 小時" + (f"（{round(done_h / plan_h * 100)}%）" if plan_h else ""))
+    lines += ["  " + _session_line(s, goals) for s in ss] or ["  這天沒有排讀書"]
     if evs:
         lines += ["", "行程："] + [f"  {e['start']}–{e['end']} {e['title']}" for e in evs]
     notes = [s for s in ss if s.get("note")]
     if notes:
         lines += ["", "做到哪："] + [f"  {goals[s['goal_id']]['title']}：{s['note']}" for s in notes]
-    left = [s for s in ss if s["status"] in ("planned", "missed")]
-    if left:
-        lines += ["", f"沒做到 {len(left)} 段，剩下的時數會排到之後的空檔。"]
+    missed = [s for s in ss if s["status"] == "missed" or s["status"] == "planned" and iso < t_iso]
+    waiting = [s for s in ss if s["status"] == "planned" and iso == t_iso]
+    if missed:
+        hours = sum(session_hours(s) for s in missed)
+        lines += ["", f"有 {len(missed)} 段沒做到（{hours:g} 小時），Bloomly 會自動補排到之後的空檔。"]
+    if waiting:
+        lines += ["", f"還有 {len(waiting)} 段還沒回報，做完記得按「已完成」。"]
     lines += ["", f"明天 {md(tomorrow.isoformat())}："]
     lines += [f"  ○ {s['start']}–{s['end']} {goals[s['goal_id']]['title']}" + (f"｜{s['stage']}" if s.get("stage") else "")
               for s in nxt] or ["  沒有排讀書"]
