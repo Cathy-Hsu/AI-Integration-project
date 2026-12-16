@@ -306,6 +306,37 @@ class McpSurfaceTest(unittest.TestCase):
             days = json.loads(text)["days"]
             self.assertEqual([d["date"] for d in days if d["events"]], ["2026-12-09", "2026-12-16"])
 
+    def test_dated_event_from_chat_can_be_confirmed_without_llm(self):
+        from mcp import Client
+        from starlette.testclient import TestClient
+        from test_planner import blank
+        data = blank()
+        data["settings"]["today"] = "2026-12-13"
+
+        @asynccontextmanager
+        async def test_lifespan(app):
+            async with Client(planner_server_mcp.mcp) as planner:
+                h = planner_web.PlannerHost({"planner": planner}, None, [])
+                h.audit.path = Path(TMP) / "dated-event-audit.jsonl"
+                app.state.host = h
+                await h.discover()
+                yield
+
+        with (mock.patch.object(planner_server_mcp, "DATA_PATH", Path(TMP) / "dated-event.json"),
+              mock.patch.object(planner_server_mcp, "db", data),
+              mock.patch.object(planner_web.app.router, "lifespan_context", test_lifespan),
+              TestClient(planner_web.app, base_url="http://127.0.0.1:8000") as client):
+            proposal = client.post("/api/chat", json={"message": "我下禮拜一12:00-12:30要專題驗收"}).json()
+            self.assertIn("2026-12-14 12:00–12:30", proposal["reply"])
+            self.assertEqual(proposal["state"]["events"], [])
+            self.assertEqual(proposal["state"]["notes"], [])
+            item, = proposal["pending"]
+            response = client.post("/api/confirm", json={"id": item["id"], "approve": True}).json()
+            self.assertTrue(response["verified"], response)
+            event, = response["state"]["events"]
+            self.assertEqual((event["title"], event["date"], event["start"], event["end"]),
+                             ("專題驗收", "2026-12-14", "12:00", "12:30"))
+
     def test_planner_cannot_use_note_tool_to_bypass_calendar_write_confirmation(self):
         from types import SimpleNamespace
         fake = mock.Mock()
@@ -336,19 +367,25 @@ class McpSurfaceTest(unittest.TestCase):
               mock.patch.object(planner_web.app.router, "lifespan_context", test_lifespan),
               TestClient(planner_web.app, base_url="http://127.0.0.1:8000") as client):
             initial = client.get("/api/state").json()
-            self.assertEqual(initial["api_version"], 8)
-            args = {"session_id": "past", "status": "partial", "minutes": 45, "note": "剩下第三章"}
+            self.assertEqual(initial["api_version"], 9)
+            with mock.patch.object(Path, "read_text", side_effect=AssertionError("index must be loaded at startup")):
+                homepage = client.get("/")
+            self.assertEqual(homepage.status_code, 200)
+            self.assertIn(f"r.api_version !== {initial['api_version']}", homepage.text)
+            args = {"session_id": "past", "status": "partial", "progress_percent": 50,
+                    "remaining_minutes": 30, "note": "剩下第三章"}
             response = client.post("/api/tool", json={"name": "preview_makeup",
                 "args": {"action": "report_session", "args": args}})
             self.assertEqual(response.status_code, 200)
             self.assertTrue(response.json()["ok"], response.json())
             preview = json.loads(response.json()["result"])
+            self.assertEqual(preview["placements"][0]["minutes"], 30)
             self.assertEqual(next(s for s in data["sessions"] if s["id"] == "past")["status"], "planned")
             request = {"name": "confirm_makeup", "args": {"action": "report_session", "args": args,
                         "revision": preview["revision"], "slots": slots(preview)}}
             confirmed = client.post("/api/tool", json=request).json()
             self.assertTrue(confirmed["ok"], confirmed)
-            self.assertEqual(next(s for s in confirmed["state"]["sessions"] if s["id"] == "past")["done_minutes"], 45)
+            self.assertEqual(next(s for s in confirmed["state"]["sessions"] if s["id"] == "past")["progress_percent"], 50)
             duplicate = client.post("/api/tool", json=request).json()
             self.assertFalse(duplicate["ok"])
             self.assertNotIn("confirm_makeup", agents.AGENT_SCOPES["Planner"])

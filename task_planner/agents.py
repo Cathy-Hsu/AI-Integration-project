@@ -125,6 +125,8 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         old = {x["id"] for x in before[key]}
         new = [x for x in after[key] if x["id"] not in old]
         ok = len(new) == 1 and new[0]["title"] == " ".join(str(args.get("title", "")).split())[:40]
+        if ok and tool == "add_event" and "buffer_minutes" in args:
+            ok = new[0].get("buffer_minutes", 0) == args["buffer_minutes"]
         if ok and tool == "add_goal":
             n = sum(s["goal_id"] == new[0]["id"] for s in after["sessions"])
             return True, f"新增了 {new[0]['id']}，排了 {n} 段讀書時段"
@@ -156,6 +158,8 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 want = int(want)
             if k == "repeat" and want == "none":
                 got = got or "none"
+            if k == "buffer_minutes":
+                got = got or 0
             if got != want and not (k == "participants" and sorted(got or []) == sorted(want or [])):
                 wrong.append(k)
         return not wrong, "欄位都已更新" if not wrong else f"這些欄位沒有改成功：{wrong}"
@@ -167,7 +171,11 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         s = next((x for x in after["sessions"] if x["id"] == args.get("session_id")), None)
         ok = bool(s) and s["status"] == args.get("status", "done")
         if ok and tool == "report_session" and args.get("status") == "partial":
-            ok = s.get("done_minutes") == int(args.get("minutes") or 0)
+            if args.get("progress_percent") is not None:
+                ok = s.get("progress_percent") == args["progress_percent"]
+            else:
+                ok = s.get("done_minutes") == int(args.get("minutes") or 0)
+            ok = ok and s.get("remaining_minutes") == (None if args.get("stage_done") else args.get("remaining_minutes"))
         return ok, "狀態已更新" if ok else "狀態沒有改成功"
     if tool == "confirm_makeup":
         for slot in args.get("slots", []):
@@ -178,6 +186,12 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 return False, "補排時間和確認的日期不同"
         if args.get("action") == "report_session":
             return verify_write("report_session", args["args"], before, after)
+        if args.get("action") == "optimize":
+            # 一鍵重排只能動沒固定的未來時段：固定過、做完、回報過的都要原封不動
+            keep = lambda d: {s["id"]: (s["date"], s["start"], s["end"], s["status"]) for s in d["sessions"]  # noqa: E731
+                              if s.get("pinned") or s["status"] != "planned"}
+            ok = keep(before).items() <= keep(after).items()
+            return ok, "已重排，固定與已完成的時段沒有變動" if ok else "重排動到了固定或已完成的時段"
         if any(not any(s["id"] == slot["source_id"] and s["status"] == "moved" for s in after["sessions"])
                for slot in args.get("slots", [])):
             return False, "原本的時段沒有移除"
@@ -220,7 +234,9 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
     if tool == "add_event":
         when = (f"每週{'一二三四五六日'[int(args['weekday'])]}" if (args.get("kind") == "class" or args.get("repeat") == "weekly") and args.get("weekday") is not None
                 else args.get("date") or "未定日期")
-        return f"在行事曆加入「{args.get('title', '')}」（{when} {args.get('start', '')}–{args.get('end', '')}）"
+        buffer = f"，結束後保留 {args['buffer_minutes']} 分鐘" if args.get("buffer_minutes") else ""
+        who = f"，和 {'、'.join(map(str, args['participants']))} 一起" if args.get("participants") else ""
+        return f"在行事曆加入「{args.get('title', '')}」（{when} {args.get('start', '')}–{args.get('end', '')}{who}）{buffer}"
     if tool == "add_events":
         return f"把 {len(args.get('events') or [])} 個行程加入行事曆"
     if tool == "add_goal":
@@ -255,6 +271,10 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
         g = _find(state["goals"], s["goal_id"]) if s else None
         what = f"「{g['title']}」{s['date'][5:]} {s['start']}" if s and g else args.get("session_id")
         word = {"done": "做完", "partial": f"做了 {args.get('minutes')} 分鐘", "missed": "沒做"}.get(args.get("status"), "")
+        if args.get("progress_percent") is not None:
+            word = f"約完成 {args['progress_percent']}%"
+        if args.get("remaining_minutes") is not None:
+            word += f"，預估還需 {args['remaining_minutes']} 分鐘"
         return f"回報讀書時段 {what}：{word}" + (f"（{args['note']}）" if args.get("note") else "")
     if tool == "mark_session":
         return f"把讀書時段 {args.get('session_id')} 標成「{ {'done': '做完', 'planned': '還沒做', 'skipped': '略過'}.get(args.get('status', 'done'), '')}」"
@@ -264,6 +284,7 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
 
 
 FIELD_NAMES = {"title": "名稱", "kind": "類型", "date": "日期", "due": "截止日", "start": "開始", "end": "結束",
+               "buffer_minutes": "行程後保留時間（分鐘）",
                "weekday": "星期", "place": "地點", "notes": "備註", "priority": "優先度", "participants": "參與者",
                "total_hours": "總時數", "weekly_hours": "每週時數", "done": "完成", "scope": "範圍", "familiarity": "熟悉程度",
                "weekday_hours": "平日時數", "weekend_hours": "週末時數", "max_goal_hours_per_day": "單一目標每日上限",

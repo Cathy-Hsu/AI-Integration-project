@@ -479,6 +479,37 @@ class ImportTest(unittest.TestCase):
         self.assertEqual(len(out["rejected"]), 4)
         self.assertEqual(d["events"], [ev("c", "統計學", kind="class", weekday=0, start="10:10", end="12:00")])  # 不寫入
 
+    def test_timetable_periods_merge_and_batch_overlap(self):
+        """課表截圖：節次由程式換算、中英文課名合併、教室代號排除、同一張圖重疊要標出來。"""
+        d = blank()
+        out = ops.validate_events(d, [
+            # 模型時間讀錯（10:10–12:00），但有給節次 D2–D4：要以節次換算為準
+            {"title": "人工智慧增強軟體工程", "kind": "class", "weekday": 0, "periods": ["D2", "D4"],
+             "start": "10:10", "end": "12:00", "place": "BS440"},
+            {"title": "AI Augmented Software Engineering", "kind": "class", "weekday": 0,
+             "start": "10:10", "end": "11:00"},
+            {"title": "BS440", "kind": "class", "weekday": 0, "start": "11:10", "end": "12:00"},
+            {"title": "財務管理", "kind": "class", "weekday": 3, "periods": "D7-E0", "start": "", "end": ""},
+            {"title": "線上伴讀", "kind": "event", "repeat": "weekly", "weekday": 1, "start": "18:30", "end": "20:00"},
+            # 圖上的節次表蓋過預設：D5 改成 13:30 開始
+            {"title": "作業系統", "kind": "class", "weekday": 0, "periods": ["D5", "D7"], "start": "", "end": ""},
+            {"title": "讀錯的課", "kind": "class", "weekday": 0, "start": "14:00", "end": "15:00"},
+        ], periods={"D5": ["13:30", "14:20"], "XX": ["bad", "time"]})
+        got = {e["title"]: e for e in out["valid"]}
+        self.assertEqual(set(got), {"人工智慧增強軟體工程", "財務管理", "線上伴讀", "作業系統", "讀錯的課"})
+        self.assertEqual((got["人工智慧增強軟體工程"]["start"], got["人工智慧增強軟體工程"]["end"]), ("09:10", "12:00"))
+        self.assertEqual(got["人工智慧增強軟體工程"]["note"], "依節次 D2–D4 換算")
+        self.assertEqual((got["財務管理"]["start"], got["財務管理"]["end"]), ("15:40", "18:30"))
+        self.assertEqual((got["作業系統"]["start"], got["作業系統"]["end"]), ("13:30", "16:30"))
+        self.assertEqual(got["線上伴讀"].get("repeat"), "weekly")
+        self.assertEqual(got["作業系統"]["batch_conflicts"], ["讀錯的課"])
+        self.assertEqual(got["讀錯的課"]["batch_conflicts"], ["作業系統"])
+        self.assertEqual(got["人工智慧增強軟體工程"]["batch_conflicts"], [])
+        reasons = {str(x["item"].get("title")): x["reason"] for x in out["rejected"]}
+        self.assertIn("已併入「人工智慧增強軟體工程」", reasons["AI Augmented Software Engineering"])
+        self.assertIn("教室代號", reasons["BS440"])
+        self.assertEqual(d["events"], [])  # 不寫入
+
     def test_add_events_skips_duplicates(self):
         d = blank()
         items = [{"title": "微積分", "kind": "class", "weekday": 1, "start": "08:10", "end": "10:00"}]

@@ -9,6 +9,30 @@ import planner_ops as ops
 
 
 class AvailabilityTest(unittest.TestCase):
+    def test_weekly_event_buffer_moves_study_and_is_removed_with_the_setting(self):
+        data = blank()
+        ops.apply(data, "add_goal", {"title": "多益", "due": day(1), "total_hours": 1})
+        self.assertEqual(data["sessions"][0]["start"], "18:00")
+        args = {"title": "小學伴", "repeat": "weekly", "weekday": TODAY.weekday(),
+                "start": "17:00", "end": "18:00", "buffer_minutes": 45}
+        before = copy.deepcopy(data)
+        ops.apply(data, "add_event", args)
+        self.assertTrue(agents.verify_write("add_event", args, before, data)[0])
+        self.assertGreaterEqual(data["sessions"][0]["start"], "18:45")
+        self.assertEqual(core.day_busy(data, core.parse_date(day(7))), [(17 * 60, 18 * 60 + 45)])
+        before = copy.deepcopy(data)
+        clear = {"event_id": "e1", "buffer_minutes": 0}
+        ops.apply(data, "update_event", clear)
+        self.assertTrue(agents.verify_write("update_event", clear, before, data)[0])
+        self.assertEqual(core.day_busy(data, TODAY), [(17 * 60, 18 * 60)])
+
+    def test_event_buffer_carries_into_next_day_without_creating_an_event(self):
+        data = blank()
+        ops.add_event(data, "晚班", date=day(0), start="21:00", end="23:45", buffer_minutes=45)
+        following = core.parse_date(day(1))
+        self.assertEqual(core.day_busy(data, following), [(0, 30)])
+        self.assertEqual(core.events_on(data["events"], following), [])
+
     def test_windows_merge_and_legacy_settings_remain_usable(self):
         self.assertEqual(core.normalize_windows([["15:00","17:00"],["09:00","10:00"],["10:00","11:00"]]),
                          [["09:00","11:00"],["15:00","17:00"]])

@@ -34,6 +34,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
 HORIZON_DAYS = 120        # 有截止日的目標最多往後排幾天
 WEEKLY_HORIZON_DAYS = 27  # 每週目標往後排幾天（含本週共約 4 週）
 STEP = 30                 # 時段以 30 分鐘為單位
+MAX_SESSION = 120         # 一段最長 2 小時；同一目標相鄰的時段在這個長度內合併成一段
 MISSED_LOOKBACK = 7       # 「沒做到」只看最近 7 天
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
@@ -103,6 +104,13 @@ def credit(s: dict) -> float:
     if s["status"] == "partial":
         return min(session_hours(s), max(0, int(s.get("done_minutes") or 0)) / 60)
     return 0.0
+
+
+def planning_credit(s: dict) -> float:
+    """補排時以新估算為準，學習回顧仍按回報進度計算。"""
+    if s["status"] == "partial" and s.get("remaining_minutes") is not None:
+        return session_hours(s) - s["remaining_minutes"] / 60
+    return credit(s)
 
 
 def goal_flavor(title: str, kind: str | None = None) -> str:
@@ -311,7 +319,17 @@ def capacity_minutes(settings: dict, d: date) -> int:
 def day_busy(data: dict, d: date, exclude_event: str | None = None, include_study_windows: bool = False) -> list[tuple[int, int]]:
     if d.isoformat() in data["settings"].get("blocked_dates", []):
         return [(0, 24 * 60)]
-    occupied = [(minutes(e["start"]), minutes(e["end"])) for e in events_on(data["events"], d) if e["id"] != exclude_event]
+    occupied = []
+    for e in events_on(data["events"], d):
+        if e["id"] != exclude_event:
+            occupied.append((minutes(e["start"]), min(1440, minutes(e["end"]) + e.get("buffer_minutes", 0))))
+    previous = d - timedelta(days=1)
+    for e in data["events"]:
+        if e["id"] == exclude_event or not e.get("buffer_minutes") or not occurs_on(e, previous):
+            continue
+        carry = minutes(e["end"]) + e["buffer_minutes"] - 1440
+        if carry > 0:
+            occupied.append((0, carry))
     if not include_study_windows:
         return occupied
     # 把空檔以外的時間視為不可排，讓所有排程與補排共用相同限制，也不會跨過兩段空檔之間的休息時間。
@@ -434,6 +452,13 @@ def _plan(data: dict, stable: bool) -> dict:
             end = max(end, parse_date(g["due"]) - timedelta(days=1))
     end = min(end, today + timedelta(days=HORIZON_DAYS))
 
+    # 舊資料中，從今天或日後搬走的時段也屬於同日拆排，漏做補排的原日是過去。
+    moves = [s for s in data["sessions"] if s["status"] == "moved" and s.get("makeup_ids")
+             and (s.get("split_same_day") or s["date"] >= t_iso)]
+    separated = {(s["goal_id"], s["date"]) for s in moves}
+    moved_ids = {sid for s in moves for sid in s["makeup_ids"]}
+    separated.update((s["goal_id"], s["date"]) for s in data["sessions"] if s["id"] in moved_ids)
+
     kept = []
     for s in data["sessions"]:
         g = goals.get(s["goal_id"])
@@ -502,6 +527,9 @@ def _plan(data: dict, stable: bool) -> dict:
                 iso = ensure_day(d)
                 if iso in exhausted:
                     continue
+                key = (g["id"], iso)
+                if key in separated and goal_day[key]:
+                    continue
                 room = min(capacity_minutes(st, d) - used[iso], cap_goal - goal_day[(g["id"], iso)])
                 if room < STEP:
                     exhausted.add(iso)
@@ -522,19 +550,34 @@ def _plan(data: dict, stable: bool) -> dict:
                 lo = max(lo, now)  # 今天只排還沒過去的時間
             if d == today:
                 lo = max(lo, today_floor)  # 回報過的時段之前不再塞新的
-            start = None
+            stage = stage_for(g, iso)
+            mine = [s for s in new if s["goal_id"] == g["id"] and s["date"] == iso]
+            # 同一目標當天已有時段：前後各留 30 分鐘，避免排出「18:00–19:30、19:30–20:00」這種黏在一起的兩段
+            spaced = occ[iso] + [(minutes(s["start"]) - STEP, minutes(s["end"]) + STEP) for s in mine]
+            start, joined = None, None
             while length >= STEP:
                 start = first_fit(lo, hi, occ[iso], length)
-                if start is not None:
-                    break
-                length -= STEP
+                if start is None:
+                    length -= STEP
+                    continue
+                joined = next((s for s in mine if s["stage"] == stage and minutes(s["end"]) - minutes(s["start"]) + length <= MAX_SESSION
+                               and start in (minutes(s["end"]), minutes(s["start"]) - length)), None)
+                if not joined and any(start in (minutes(s["end"]), minutes(s["start"]) - length) for s in mine):
+                    start = first_fit(lo, hi, spaced, length) or start  # 合併不了：另找有間隔的位置，找不到才相鄰
+                break
             if start is None:
                 exhausted.add(iso)
                 continue
-            s = {"id": f"s{next_n}", "goal_id": g["id"], "date": iso, "start": hhmm(start), "end": hhmm(start + length),
-                 "stage": stage_for(g, iso), "status": "planned", "pinned": False}
-            next_n += 1
-            new.append(s)
+            if joined:  # 接在同目標同階段的時段前後：直接延長那一段
+                if start == minutes(joined["end"]):
+                    joined["end"] = hhmm(start + length)
+                else:
+                    joined["start"] = hhmm(start)
+            else:
+                s = {"id": f"s{next_n}", "goal_id": g["id"], "date": iso, "start": hhmm(start), "end": hhmm(start + length),
+                     "stage": stage, "status": "planned", "pinned": False}
+                next_n += 1
+                new.append(s)
             occ[iso].append((start, start + length))
             used[iso] += length
             goal_day[(g["id"], iso)] += length
@@ -545,7 +588,7 @@ def _plan(data: dict, stable: bool) -> dict:
         return sum(session_hours(s) for s in kept + new if s["goal_id"] == gid and cond(s))
 
     def done_where(gid: str, cond) -> float:
-        return sum(credit(s) for s in kept + new if s["goal_id"] == gid and cond(s))
+        return sum(planning_credit(s) for s in kept + new if s["goal_id"] == gid and cond(s))
 
     shortfall: dict[str, float] = {}
     deadline_goals = sorted((g for g in active if g["type"] == "deadline"),
@@ -574,14 +617,12 @@ def _plan(data: dict, stable: bool) -> dict:
     for g in weekly_goals:
         for w in range(0, WEEKLY_HORIZON_DAYS // 7 + 1):
             ws = week0 + timedelta(days=7 * w)
-            we = ws + timedelta(days=6)
             days = [ws + timedelta(days=i) for i in range(7) if today <= ws + timedelta(days=i) <= end]
             if not days:
                 continue
-            in_week = lambda s: ws.isoformat() <= s["date"] <= we.isoformat()  # noqa: E731
+            in_week = lambda s: session_week(s) == ws.isoformat()  # noqa: E731
             already = done_where(g["id"], in_week) + hours_where(
-                g["id"], lambda s: (s.get("makeup_week") == ws.isoformat() if s.get("makeup_week") else in_week(s))
-                and s["status"] == "planned" and s["date"] >= t_iso)
+                g["id"], lambda s: in_week(s) and s["status"] == "planned" and s["date"] >= t_iso)
             need = float(g["weekly_hours"]) - already
             if need >= 0.5:
                 short = need - place(g, need, days)
@@ -623,7 +664,7 @@ def _trim_kept(data: dict, kept: list[dict], goals: dict, today: date) -> list[d
         future = sorted((s for s in mine if s["status"] == "planned" and s["date"] >= t_iso),
                         key=lambda s: (s["date"], s["start"]), reverse=True)
         if g["type"] == "deadline":
-            extra = sum(credit(s) for s in mine) + sum(session_hours(s) for s in future) - float(g["total_hours"])
+            extra = sum(planning_credit(s) for s in mine) + sum(session_hours(s) for s in future) - float(g["total_hours"])
             for s in future:
                 if extra < 0.5:
                     break
@@ -631,11 +672,10 @@ def _trim_kept(data: dict, kept: list[dict], goals: dict, today: date) -> list[d
                     drop.add(s["id"])
                     extra -= session_hours(s)
         else:
-            for wk in {s.get("makeup_week") or week_range(date.fromisoformat(s["date"]))[0] for s in future}:
-                we = (date.fromisoformat(wk) + timedelta(days=6)).isoformat()
-                in_wk = [s for s in mine if wk <= s["date"] <= we]
-                fut = [s for s in future if (s.get("makeup_week") == wk if s.get("makeup_week") else wk <= s["date"] <= we)]
-                extra = (sum(credit(s) for s in in_wk) + sum(session_hours(s) for s in fut)
+            for wk in {session_week(s) for s in future}:
+                in_wk = [s for s in mine if session_week(s) == wk]
+                fut = [s for s in future if session_week(s) == wk]
+                extra = (sum(planning_credit(s) for s in in_wk) + sum(session_hours(s) for s in fut)
                          - float(g["weekly_hours"]))
                 for s in fut:
                     if extra < 0.5:
@@ -733,6 +773,10 @@ def earliest_slot(data: dict, length: int, d_from: date, d_to: date, after_minut
 def week_range(d: date) -> tuple[str, str]:
     ws = d - timedelta(days=d.weekday())
     return ws.isoformat(), (ws + timedelta(days=6)).isoformat()
+
+
+def session_week(s: dict) -> str:
+    return s.get("makeup_week") or week_range(date.fromisoformat(s["date"]))[0]
 
 
 def missed_sessions(data: dict, today: date) -> list[dict]:
@@ -920,7 +964,8 @@ def _session_line(s: dict, goals: dict) -> str:
     stage = f"｜{s['stage']}" if s.get("stage") else ""
     extra = ""
     if s["status"] == "partial":
-        extra = f"（做了 {credit(s) * 60:.0f} 分鐘）"
+        extra = (f"（約完成 {s['progress_percent']}%）" if s.get("progress_percent") is not None
+                 else f"（做了 {credit(s) * 60:.0f} 分鐘）")
     if s.get("note"):
         extra += f"：{s['note']}"
     return f"{mark} {s['start']}–{s['end']} {goals[s['goal_id']]['title']}{stage}{extra}"

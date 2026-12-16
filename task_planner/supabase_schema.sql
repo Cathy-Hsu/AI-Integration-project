@@ -62,3 +62,18 @@ returns void language sql security invoker set search_path = '' as $$
 $$;
 revoke execute on function public.bump_ai_usage(date, text, integer, bigint) from public, anon, authenticated;
 grant execute on function public.bump_ai_usage(date, text, integer, bigint) to service_role;
+
+-- 聊天紀錄：重新整理、換裝置、伺服器重開後還看得到之前的對話（追溯用）
+-- 後端只保留 30 天、每人最近 200 則；設定頁可一鍵清除
+create table if not exists public.chat_log (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references auth.users (id) on delete cascade,
+  created_at  timestamptz not null default now(),
+  role        text not null check (role in ('user', 'bot')),
+  text        text not null
+);
+create index if not exists chat_log_user_time on public.chat_log (user_id, created_at desc);
+alter table public.chat_log enable row level security;
+revoke all on public.chat_log from anon, authenticated;
+grant select, insert, delete on public.chat_log to service_role;
+grant usage, select on sequence public.chat_log_id_seq to service_role;

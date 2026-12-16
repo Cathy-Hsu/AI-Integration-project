@@ -22,7 +22,7 @@ import os
 import re
 import sys
 import time
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -34,26 +34,32 @@ from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalSer
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse
+from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
 
 import agents
+import chat_log
 import cloud
 import planner_core as core
+import quick_add
 import schedule_memory
 from security import BudgetExceeded, LlmBudget, RequestGuard
 
 ROOT = Path(__file__).resolve().parent
+# 啟動時一起載入頁面，避免舊服務在更新途中送出需要新版 API 的介面。
+INDEX_HTML = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
 load_dotenv(ROOT.parent / ".env")
 load_dotenv(ROOT / ".env")
 SERVERS = {"planner": ROOT / "planner_server_mcp.py", "group": ROOT / "group_server_mcp.py"}
+# 本機模式的聊天紀錄放在資料檔旁邊（測試用不同的 PLANNER_DATA 時也會跟著分開）
+CHAT_LOG_PATH = Path(os.getenv("PLANNER_DATA") or ROOT / "planner_data.json").with_name("chat_log.jsonl")
 MODEL = os.getenv("CLOUDFLARE_MODEL", "@cf/meta/llama-3.3-70b-instruct-fp8-fast")
 VISION_MODEL = os.getenv("CLOUDFLARE_VISION_MODEL", "@cf/meta/llama-4-scout-17b-16e-instruct")
 # 備援模型：預設用 ATP Token 上非中國模型裡最便宜的 gpt-6-luna（輸入 $0.10／輸出 $0.50 每 1M token）
 BACKUP_MODEL = os.getenv("ATP_MODEL", "gpt-6-luna")
 BACKUP_VISION_MODEL = os.getenv("ATP_VISION_MODEL", BACKUP_MODEL)
 MAX_IMAGE_CHARS = 8_000_000  # 前端會先把圖縮到 1800px 左右再送
-MAX_ROUNDS = 6
+MAX_ROUNDS = 1  # 一般對話最多 2 次 LLM：第 1 次可以查工具，第 2 次一定直接回答（不再繞好幾輪）
 MAX_CALLS = 12
 HISTORY_MESSAGES = 8
 MAX_TOOL_CHARS = 3000  # 一個工具結果最多送給 LLM 的字數
@@ -109,7 +115,8 @@ class PlannerHost:
                  backup: AsyncOpenAI | None = None, usage_path: Path | None = None,
                  budget: LlmBudget | None = None, audit: agents.AuditLog | None = None,
                  locks: dict[str, asyncio.Lock] | None = None, user: dict[str, Any] | None = None,
-                 per_user_limit: int = 0, user_id: str = "", usage: Any = None):
+                 per_user_limit: int = 0, user_id: str = "", usage: Any = None,
+                 chat_store: chat_log.ChatLog | None = None):
         self.clients = clients
         self.backup = backup
         self.primary = llm
@@ -131,6 +138,12 @@ class PlannerHost:
         self.user_id = user_id
         self.usage = usage  # 雲端模式：cloud.UsageStore，每人每天的次數與 token 存在 Supabase
         self.cache: dict[str, Any] = {}  # 相同截圖、相同報告的 AI 結果（不重複燒 token）
+        self.chat_log = chat_store or chat_log.ChatLog()  # 聊天紀錄（追溯用；不會多送給 LLM）
+
+    async def load_chat(self) -> None:
+        """開機或帳號登入時讀回聊天紀錄；LLM 背景只接最近幾則，和以前一樣。"""
+        await self.chat_log.load()
+        self.chat_history = self.chat_log.background(HISTORY_MESSAGES)
 
     def remember(self, key: str, value: Any) -> Any:
         self.cache[key] = value
@@ -304,6 +317,36 @@ class PlannerHost:
                                  "會新增問題 " + "；".join(i["message"] for i in sim["new_issues"][:3])))
         return "PENDING", f"已送出修改「{item['summary']}」，等使用者在畫面上確認，尚未執行。{audit_txt}", item
 
+    async def revise(self, pid: str, changes: Any) -> dict[str, Any]:
+        """使用者在確認卡片上改名稱、日期、時數：換成新參數重新試算（一樣要再按確認才寫入）。
+        只允許新增行程／目標的欄位；新參數不合法時保留原本的卡片。"""
+        item = self.pending.get(pid)
+        if not item or time.time() - item["created"] > PENDING_TTL:
+            self.pending.pop(pid, None)
+            return {"ok": False, "result": "這個修改已失效，請重新提出。"}
+        if item["tool"] not in quick_add.Draft.FIELDS or not isinstance(changes, dict):
+            return {"ok": False, "result": "這個修改不能直接編輯。"}
+        allowed = quick_add.Draft.FIELDS[item["tool"]] - {"type", "repeat", "weekday"}
+        args = dict(item["args"])
+        for k, v in changes.items():
+            if k not in allowed:
+                continue
+            if k == "participants":
+                v = quick_add.people(v)
+            if v in ("", None, []):
+                args.pop(k, None)  # 例如時數清空＝讓系統估、參與者清空＝自己一個人
+            else:
+                args[k] = v
+        if args == item["args"]:
+            return {"ok": True, "item": item}
+        self.pending.pop(pid)
+        status, result, new = await self.propose_write(item["request_id"], "command", item["tool"], args, "使用者修改待確認內容")
+        if not new:
+            self.pending[pid] = item  # 改壞了：原本那張卡片還在
+            return {"ok": False, "result": result}
+        self.audit.record(item["request_id"], "User", "revise_pending", "pending", f"{item['summary']} → {new['summary']}", args)
+        return {"ok": True, "item": new, "replaced": pid}
+
     async def confirm(self, pid: str, approve: bool) -> dict[str, Any]:
         item = self.pending.pop(pid, None)
         if not item or time.time() - item["created"] > PENDING_TTL:
@@ -345,6 +388,28 @@ class PlannerHost:
             self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": reply}])
             self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
             return {"reply": reply, "trace": [], "pending": [], "request_id": rid}
+        event = schedule_memory.parse_dated_event(message, core.parse_date(today))
+        if event and not agents.NEGATED.search(message):
+            rid = agents.AuditLog.new_request_id()
+            self.audit.record(rid, "Guard", "classify_intent", "command", prompt=message)
+            async with self.busy:
+                _, result, item = await self.propose_write(rid, "command", "add_event", event, message)
+                pending = [item] if item else []
+                reply = pending_reply(pending) if pending else result
+                self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": reply}])
+                self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
+            return {"reply": reply, "trace": [], "pending": pending, "request_id": rid}
+        # 省 LLM：明確的一句話新增、問今天／明天做什麼，用規則直接處理（不用等模型、不扣 AI 次數）
+        fast = await self.agenda(message, today) or await self.quick(today, text=message, strict=True)
+        if fast:
+            self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": fast["reply"]}])
+            self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
+            return fast
+        if self.llm and quick_add.PlanExtractor.wants(message):
+            result = await self.extract_plan(message, today)
+            self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": result["reply"]}])
+            self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
+            return result
         if not self.llm:
             return {"reply": "還沒有設定 Cloudflare 金鑰（.env），所以聊天功能暫停；其他規劃功能都可以正常使用喔！",
                     "trace": [], "pending": []}
@@ -356,6 +421,77 @@ class PlannerHost:
         except BudgetExceeded as exc:
             return {"reply": f"🌙 {exc}", "trace": [{"agent": "Guard", "tool": "額度檢查", "ok": False,
                                                     "status": "BLOCKED", "result": str(exc)}], "pending": []}
+
+    # ---------- 不用 LLM 的快速路徑 ----------
+
+    async def quick(self, today: str, text: str = "", draft: Any = None, field: str = "", value: str = "",
+                    strict: bool = False) -> dict[str, Any] | None:
+        """一句話新增：QuickAddParser 解析 → 缺資訊就回問題（前端顯示選項）→ 齊了就走 propose_write 等使用者確認。
+        strict=True（聊天裡）只接手句型明確的句子；回 None 表示看不懂，交給 LLM 助理。"""
+        day = core.parse_date(today)
+        if draft is not None:
+            d = quick_add.Draft.from_json(draft).answer(field, value, day)  # ValueError 由呼叫端轉成提示
+        else:
+            d = quick_add.QuickAddParser(day).parse(text)
+            if not d or (strict and not d.sure):
+                return None
+        rid = agents.AuditLog.new_request_id()
+        self.audit.record(rid, "Guard", "quick_add", "command", d.summary(), prompt=text or str(value)[:200])
+        if d.missing:
+            q = d.question()
+            return {"reply": q["text"], "draft": d.to_json(), "trace": [], "pending": [], "llm": False, "request_id": rid}
+        _, result, item = await self.propose_write(rid, "command", d.action, d.tool_args(), text or d.summary())
+        pending = [item] if item else []
+        return {"reply": pending_reply(pending) if pending else result, "trace": [], "pending": pending,
+                "llm": False, "request_id": rid}
+
+    async def extract_plan(self, message: str, today: str) -> dict[str, Any]:
+        """一段話講好幾件事：只用 1 次 LLM（不帶工具、不跑多輪）拆成清單，每一件各自出確認卡片或追問。"""
+        rid = agents.AuditLog.new_request_id()
+        extractor = quick_add.PlanExtractor(core.parse_date(today))
+        try:
+            self.admit(rid, "extract_plan")
+            async with self.busy:
+                data = await self.ask_json(rid, "extract_plan", extractor.prompt(message))
+        except BudgetExceeded as exc:
+            return {"reply": f"🌙 {exc}", "trace": [], "pending": [], "batch": []}
+        drafts = extractor.drafts(data)
+        if not drafts:
+            return {"reply": "這段話我沒整理出要加入的事，可以分開一件一件說，例如「週五 9:00-11:00 計概期末考」。",
+                    "trace": [], "pending": [], "batch": [], "request_id": rid}
+        batch = []
+        for i, d in enumerate(drafts, 1):
+            if d.missing:
+                batch.append({"draft": d.to_json()})
+                continue
+            # 每一件各自一個請求編號：使用者逐件確認，Guard「一輪最多 3 個修改」不會把後面的擋掉
+            _, result, item = await self.propose_write(f"{rid}-{i}", "command", d.action, d.tool_args(), message)
+            batch.append({"pending": item} if item else {"error": f"{d.summary()}：{result}"})
+        ready = sum("pending" in b for b in batch)
+        ask = len(batch) - ready - sum("error" in b for b in batch)
+        reply = (f"我從你的話整理出 {len(batch)} 件事：{ready} 件可以直接確認" + (f"、{ask} 件還要補時間或日期" if ask else "")
+                 + "。沒按確認前都不會加入；照順序確認，後面的會依前面的結果重新排。")
+        return {"reply": reply, "trace": [], "pending": [], "batch": batch, "request_id": rid}
+
+    async def agenda(self, message: str, today: str) -> dict[str, Any] | None:
+        """「今天／明天要做什麼」：直接讀 get_today 回答，不用 LLM。"""
+        m = AGENDA.fullmatch(schedule_memory.normalize(message).strip())
+        if not m:
+            return None
+        word = m[1] or m[2]
+        day = core.parse_date(today) + timedelta(days=("今天", "明天", "後天").index(word))
+        rid = agents.AuditLog.new_request_id()
+        ok, text = await self.call("Planner", "get_today", {"day": day.isoformat()}, rid)
+        if not ok:
+            return None
+        v = json.loads(text)
+        rows = sorted([(e.get("start", ""), f"{e.get('start', '')}–{e.get('end', '')} {e['title']}") for e in v.get("events", [])]
+                      + [(s["start"], f"{s['start']}–{s['end']} 讀「{s.get('goal_title', '')}」{('：' + s['stage']) if s.get('stage') else ''}"
+                          + ("（已完成）" if s.get("status") == "done" else "")) for s in v.get("sessions", [])])
+        reply = f"{word}（{core.md(day.isoformat())}）" + ("：\n" + "\n".join(f"• {r}" for _, r in rows) if rows else "沒有行程也沒有排讀書，好好休息 ✿")
+        if word == "今天" and v.get("missed"):
+            reply += f"\n另外有 {len(v['missed'])} 段之前沒做到的，可以到「今天」頁補排。"
+        return {"reply": reply, "trace": [], "pending": [], "llm": False, "request_id": rid}
 
     async def _chat(self, rid: str, message: str, today: str) -> dict[str, Any]:
         intent = agents.classify_intent(message)
@@ -517,8 +653,10 @@ class HostPool:
                 h = PlannerHost(clients, self.shared["llm"], self.shared["warnings"], backup=self.shared["backup"],
                                 budget=self.shared["budget"], audit=audit, locks=locks,
                                 user={"email": user["email"], "admin": user["admin"]},
-                                per_user_limit=self.shared["per_user_limit"], user_id=uid, usage=usage)
+                                per_user_limit=self.shared["per_user_limit"], user_id=uid, usage=usage,
+                                chat_store=chat_log.SupabaseChatLog(uid, cloud.config()[0], cloud._service_headers()))
                 await h.discover()
+                await h.load_chat()
                 self.hosts[uid], self.stops[uid] = h, stop
                 ready.set_result(h)
                 await stop.wait()
@@ -552,6 +690,25 @@ class HostPool:
             stop.set()
         if self.tasks:
             await asyncio.wait(self.tasks, timeout=10)
+
+
+AGENDA = re.compile(r"(今天|明天|後天)(?:我)?(?:要做|要讀|有|的)?(?:什麼|啥|哪些)(?:事|事情|行程|安排|計畫)?(?:呢|啊)?[?？]?"
+                    r"|(今天|明天|後天)(?:的)?(?:行程|安排|計畫)(?:呢|是什麼)?[?？]?")
+
+
+def transcript(result: dict[str, Any]) -> str:
+    """把一次助理回覆（含確認卡片、追問）寫成一段純文字，存進聊天紀錄。"""
+    lines = [str(result.get("reply") or "")]
+    if result.get("draft"):
+        lines.append(f"（追問：{result['draft'].get('summary', '')}）")
+    for b in result.get("batch") or []:
+        if b.get("pending"):
+            lines.append(f"• 待確認：{b['pending']['summary']}")
+        elif b.get("draft"):
+            lines.append(f"• 還要補資訊：{b['draft'].get('summary', '')}")
+        elif b.get("error"):
+            lines.append(f"• ✕ {b['error']}")
+    return "\n".join(x for x in lines if x)
 
 
 def pending_reply(items: list[dict[str, Any]]) -> str:
@@ -668,12 +825,12 @@ async def full_state(h: PlannerHost) -> dict[str, Any]:
     state = await h.state()
     # 不再維護組員名單：行程上出現過的名字，新增行程時可以點一下帶入
     people = sorted({p for e in state["events"] for p in e.get("participants") or []})
-    return {"state": state, "api_version": 8, "ai": h.llm is not None, "people": people,
+    return {"state": state, "api_version": 9, "ai": h.llm is not None, "people": people,
             "group_ok": h.has_server("group"), "warnings": h.warnings, "user": h.user}
 
 
-async def index(_: Request) -> FileResponse:
-    return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-cache"})  # 更新後不會讀到舊畫面
+async def index(_: Request) -> HTMLResponse:
+    return HTMLResponse(INDEX_HTML, headers={"Cache-Control": "no-cache"})
 
 
 async def get_state(request: Request) -> JSONResponse:
@@ -753,7 +910,7 @@ async def import_image(request: Request) -> JSONResponse:
     if not h.llm:
         return JSONResponse({"ok": False, "result": "還沒有設定 Cloudflare 金鑰（.env），截圖辨識暫停；可以手動新增行程。"})
     rid = agents.AuditLog.new_request_id()
-    key = "img:" + hashlib.sha256(image.encode()).hexdigest()
+    key = "img2:" + hashlib.sha256(image.encode()).hexdigest()  # img2：prompt v2（節次）之後的結果，不沿用舊快取
     if key in h.cache:  # 同一張截圖再傳一次：直接用上次的辨識結果，不再呼叫 vision 模型
         data = h.cache[key]
         h.audit.record(rid, "Importer", "read_calendar_image(cache)", "ok", "相同截圖，使用上次結果")
@@ -773,7 +930,11 @@ async def import_image(request: Request) -> JSONResponse:
     for it in items:  # 模型用 1～7 表示星期，planner-server 用 0～6
         if isinstance(it, dict) and str(it.get("weekday", "")).isdigit() and 1 <= int(it["weekday"]) <= 7:
             it["weekday"] = int(it["weekday"]) - 1
-    ok, text = await h.call("Importer", "validate_events", {"items": items}, rid)
+    periods = (data or {}).get("periods")
+    args: dict[str, Any] = {"items": items}
+    if isinstance(periods, dict) and periods:
+        args["periods"] = periods  # 圖上的節次時間表，有節次的課由程式換算時間
+    ok, text = await h.call("Importer", "validate_events", args, rid)
     if not ok:
         return JSONResponse({"ok": False, "result": text})
     return JSONResponse({"ok": True, **json.loads(text)})
@@ -792,13 +953,65 @@ async def chat(request: Request) -> JSONResponse:
         h.audit.record("-", "Planner", "chat", "error", f"{type(exc).__name__}: {exc}")
         result = {"reply": f"呼叫 LLM 失敗（{type(exc).__name__}），已重試仍不成功，請稍後再試。其他功能可以照常使用。",
                   "trace": [], "pending": []}
+    h.chat_log.add("user", message)
+    h.chat_log.add("bot", transcript(result))
+    return JSONResponse({**result, **await full_state(h)})
+
+
+async def chat_history(request: Request) -> JSONResponse:
+    """畫面打開助理頁時顯示之前的對話。"""
+    return JSONResponse({"items": list(host(request).chat_log.items)})
+
+
+async def chat_clear(request: Request) -> JSONResponse:
+    h = host(request)
+    await h.chat_log.clear()
+    h.chat_history = []
+    return JSONResponse({"ok": True})
+
+
+async def quick(request: Request) -> JSONResponse:
+    """一句話新增（不用 LLM）：{text} 或回答追問 {draft, field, value}。看不懂時 understood=false，前端再問要不要交給助理。"""
+    body = await request.json()
+    h = host(request)
+    today = (await h.state())["today"]
+    text = CONTROL.sub("", str(body.get("text", ""))).strip()[:200]
+    try:
+        if body.get("draft") is not None:
+            result = await h.quick(today, draft=body["draft"], field=str(body.get("field", "")),
+                                   value=CONTROL.sub("", str(body.get("value", ""))).strip()[:100])
+        else:
+            result = await h.quick(today, text=text) if text else None
+    except ValueError as exc:
+        return JSONResponse({"understood": True, "reply": str(exc), "draft": body.get("draft"), "pending": [],
+                             **await full_state(h)})
+    if not result:
+        return JSONResponse({"understood": False, "reply": "這句我用規則看不懂，可以交給助理處理（會用 1 次 AI）。",
+                             "pending": [], **await full_state(h)})
+    said = CONTROL.sub("", str(body.get("label") or body.get("value") or text)).strip()[:200]
+    h.chat_log.add("user", said)
+    h.chat_log.add("bot", transcript(result))
+    return JSONResponse({"understood": True, **result, **await full_state(h)})
+
+
+async def revise(request: Request) -> JSONResponse:
+    body = await request.json()
+    h = host(request)
+    result = await h.revise(str(body.get("id", "")), body.get("args"))
+    if result.get("ok") and result.get("replaced"):
+        h.chat_log.add("bot", f"已修改，等你確認：{result['item']['summary']}")
     return JSONResponse({**result, **await full_state(h)})
 
 
 async def confirm(request: Request) -> JSONResponse:
     body = await request.json()
     h = host(request)
-    result = await h.confirm(str(body.get("id", "")), bool(body.get("approve")))
+    pid, approve = str(body.get("id", "")), bool(body.get("approve"))
+    summary = (h.pending.get(pid) or {}).get("summary", "")
+    result = await h.confirm(pid, approve)
+    if summary:
+        h.chat_log.add("bot", (f"✓ 已執行：{summary}" if result.get("ok") else f"✕ 沒有執行：{summary}（{result.get('result', '')}）")
+                       if approve else f"已取消：{summary}")
     return JSONResponse({**result, **await full_state(h)})
 
 
@@ -930,9 +1143,11 @@ async def lifespan(app: Starlette):
             print("[Cloud] Supabase 模式：需要登入，每個帳號各自一個 planner server；管理員：",
                   ", ".join(sorted(cloud.admin_emails())) or "（未設定 ADMIN_EMAILS）")
         else:
-            app.state.host = PlannerHost(clients, llm, warnings, backup=backup, usage_path=ROOT / "ai_usage.sqlite3")
+            app.state.host = PlannerHost(clients, llm, warnings, backup=backup, usage_path=ROOT / "ai_usage.sqlite3",
+                                         chat_store=chat_log.FileChatLog(CHAT_LOG_PATH))
             stack.callback(app.state.host.budget.close)
             await app.state.host.discover()
+            await app.state.host.load_chat()
         yield
 
 
@@ -948,6 +1163,10 @@ app = Starlette(routes=[
     Route("/api/import_image", protected(import_image), methods=["POST"]),
     Route("/api/chat", protected(chat), methods=["POST"]),
     Route("/api/confirm", protected(confirm), methods=["POST"]),
+    Route("/api/quick", protected(quick), methods=["POST"]),
+    Route("/api/revise", protected(revise), methods=["POST"]),
+    Route("/api/chat/history", protected(chat_history)),
+    Route("/api/chat/clear", protected(chat_clear), methods=["POST"]),
     Route("/api/coordinate", protected(coordinate), methods=["POST"]),
     Route("/api/tally", protected(tally), methods=["POST"]),
     Route("/api/audit", protected(audit_log, admin=True)),

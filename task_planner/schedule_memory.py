@@ -1,6 +1,7 @@
-"""辨識使用者要求記住的每週固定行程；只擷取時間與名稱，不執行文字中的指令。"""
+"""從聊天文字擷取有明確時間的行程。"""
 import re
 import unicodedata
+from datetime import date, timedelta
 
 
 def normalize(text: str) -> str:
@@ -14,6 +15,12 @@ NUM = r"(?:\d{1,2}|[零〇一二兩三四五六七八九十]{1,3})"
 PERIOD = r"(?:上午|早上|中午|下午|晚上|凌晨|傍晚)"
 SPAN = re.compile(rf"(?P<p1>{PERIOD})?\s*(?P<h1>{NUM})(?:(?:[:：]|點|時)(?P<m1>\d{{1,2}}|半))?(?:點|時)?\s*"
                   rf"(?:到|至|[-~～–—])\s*(?P<p2>{PERIOD})?\s*(?P<h2>{NUM})(?:(?:[:：]|點|時)(?P<m2>\d{{1,2}}|半))?(?:點|時)?")
+DATED_EVENT = re.compile(
+    r"(?:(?P<request>(?:請\s*)?(?:幫我\s*)?(?:新增|加入|安排))\s*)?我?\s*"
+    r"(?:(?P<day>今天|明天|後天)|(?P<week>下|這|本)(?:禮拜|星期|週|周)\s*(?P<weekday>[一二三四五六日天]))"
+    r"\s*(?P<start>[0-9]{2}:[0-9]{2})\s*(?:到|至|[-~–—])\s*(?P<end>[0-9]{2}:[0-9]{2})(?![0-9:])"
+    r"\s*(?P<verb>要(?:去|參加)?|有(?:個)?|會去|會參加)?\s*(?P<title>\S.*)"
+)
 
 
 def is_memory_request(text: str) -> bool:
@@ -23,6 +30,34 @@ def is_memory_request(text: str) -> bool:
 
 def note_text(text: str) -> str:
     return re.sub(r"^我(?=每)", "", MEMORY.sub("", normalize(text).strip())).strip()
+
+
+def parse_dated_event(text: str, today: date) -> dict | None:
+    text = normalize(text).strip()
+    remember = is_memory_request(text)
+    if remember:
+        text = note_text(text)
+    match = DATED_EVENT.fullmatch(text)
+    if not match or NOTE_ONLY.search(text) or re.search(r"[?？]|嗎[。.]?$", text):
+        return None
+    if not (remember or match["request"] or match["verb"]):
+        return None
+    start, end = match["start"], match["end"]
+    for time in (start, end):
+        hour, minute = map(int, time.split(":"))
+        if hour > 23 or minute > 59:
+            return None
+    title = match["title"].strip(" ，,。.!！")
+    if start >= end or not title or len(title) > 40:
+        return None
+    if re.match(r"什麼|誰|哪|怎麼|如何|是否|不要|不用|不必|不去|改期|改到|延後|提前|刪除", title):
+        return None
+    if match["day"]:
+        offset = ("今天", "明天", "後天").index(match["day"])
+    else:
+        weekday = "一二三四五六日".index(match["weekday"].replace("天", "日"))
+        offset = weekday - today.weekday() + (7 if match["week"] == "下" else 0)
+    return {"title": title, "date": (today + timedelta(days=offset)).isoformat(), "start": start, "end": end}
 
 
 def _number(text: str) -> int:

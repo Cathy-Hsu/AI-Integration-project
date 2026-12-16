@@ -11,6 +11,15 @@ import schedule_memory as memory
 
 
 class ScheduleMemoryTest(unittest.TestCase):
+    def test_dated_event_uses_next_calendar_week_and_requires_clear_times(self):
+        today = date(2026, 12, 9)
+        expected = {"title": "專題驗收", "date": "2026-12-14", "start": "12:00", "end": "12:30"}
+        self.assertEqual(memory.parse_dated_event("下週一 １２：００～１２：３０ 有專題驗收", today), expected)
+        for text in ["下週一12:00-12:30有專題驗收嗎？", "下週一12:00-12:30有什麼事",
+                     "下週一12:00-12:30有專題驗收，只記筆記", "下週一12:00-12:60要專題驗收",
+                     "下週一12:30-12:00要專題驗收", "每週一12:00-12:30要專題驗收"]:
+            self.assertIsNone(memory.parse_dated_event(text, today), text)
+
     def test_traditional_and_simplified_examples_have_same_weekday_and_24h_times(self):
         expected = {"title": "讀書會", "kind": "event", "repeat": "weekly", "weekday": 2, "start": "15:00", "end": "17:00"}
         for text in ["幫我記得我每個禮拜三下午3~5點有讀書會", "每个礼拜三下午3~5点有读书会",

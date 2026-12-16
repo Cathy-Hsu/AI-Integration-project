@@ -22,6 +22,39 @@ def slots(preview):
 
 
 class MakeupTest(unittest.TestCase):
+    def test_progress_and_remaining_estimate_are_independent(self):
+        for estimate in (15, 105):
+            with self.subTest(estimate=estimate):
+                data = fixture()
+                data["goals"][0]["total_hours"] = 1.5
+                data["sessions"] = [data["sessions"][-1]]
+                args = {"session_id": "past", "status": "partial", "progress_percent": 50,
+                        "remaining_minutes": estimate}
+                before = copy.deepcopy(data)
+                preview = ops.preview_makeup(data, "report_session", args)
+                self.assertEqual(data, before)
+                self.assertEqual(preview["placements"][0]["minutes"], estimate)
+                ops.confirm_makeup(data, "report_session", args, preview["revision"], slots(preview))
+                source = ops.find_session(data, "past")
+                self.assertEqual(source["progress_percent"], 50)
+                self.assertEqual(core.credit(source), .75)
+                core.plan_sessions(data)
+                planned = [s for s in data["sessions"] if s["status"] == "planned"]
+                self.assertEqual(sum(core.session_hours(s) * 60 for s in planned), estimate)
+                self.assertTrue(agents.verify_write("report_session", args, before, data)[0])
+
+    def test_revised_estimate_keeps_study_time_for_other_work(self):
+        data = fixture()
+        data["goals"][0]["total_hours"] = 3
+        source = data["sessions"][-1]
+        source["date"] = day(0)
+        other = {**source, "id": "other", "date": day(1), "pinned": False}
+        data["sessions"] = [source, other]
+        args = {"session_id": "past", "status": "partial", "progress_percent": 50, "remaining_minutes": 30}
+        preview = ops.preview_makeup(data, "report_session", args)
+        other_after = next(s for s in preview["sessions"] if s["id"] == "other")
+        self.assertEqual((other_after["start"], other_after["end"]), (other["start"], other["end"]))
+
     def test_partial_preview_does_not_write_and_confirm_preserves_progress(self):
         data = fixture()
         before = copy.deepcopy(data)
@@ -238,6 +271,31 @@ class RepeatedGoalTest(unittest.TestCase):
             ops.preview_makeup(data, "move_sessions", {"session_ids": ["s2"]},
                                [{"source_id": "s2", "date": day(0), "start": "14:00"}])
         self.assertEqual(data, before)
+
+    def test_cannot_move_duplicate_to_a_day_with_the_same_goal(self):
+        data = self.fixture()
+        data["sessions"].append({**data["sessions"][0], "id": "other", "date": day(1)})
+        before = copy.deepcopy(data)
+        args = {"session_ids": ["s2"]}
+        with self.assertRaisesRegex(ValueError, "已經安排了同一個目標"):
+            ops.preview_makeup(data, "move_sessions", args,
+                               [{"source_id": "s2", "date": day(1), "start": "14:00"}])
+        self.assertEqual(data, before)
+        preview = ops.preview_makeup(data, "move_sessions", args)
+        self.assertGreater(preview["placements"][0]["to"]["date"], day(1))
+
+    def test_replan_does_not_refill_days_after_confirmed_split(self):
+        data = self.fixture()
+        data["goals"][0].update(due=day(2), total_hours=3)
+        args = {"session_ids": ["s2"]}
+        preview = ops.preview_makeup(data, "move_sessions", args)
+        ops.confirm_makeup(data, "move_sessions", args, preview["revision"], slots(preview))
+        self.assertEqual(core.repeated_sessions(data, TODAY), [])
+        self.assertEqual(data["plan"]["shortfall"], {"g1": 1})
+        # 原日過去後，每日重排也不能把目的日再塞成兩段。
+        data["settings"]["today"] = day(1)
+        ops.replan(data)
+        self.assertEqual(len([s for s in data["sessions"] if s["date"] == day(1) and s["status"] == "planned"]), 1)
 
     def test_weekly_duplicate_moved_across_weeks_does_not_reappear_on_original_day(self):
         data = self.fixture()
