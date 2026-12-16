@@ -732,3 +732,29 @@ class DailyReportWordingTest(unittest.TestCase):
         d["settings"]["today"] = (t + timedelta(days=1)).isoformat()  # 隔天再看昨天：沒回報＝沒做到
         past = core.daily_report(d, t)["text"]
         self.assertIn("沒做到", past)
+
+
+class StageCheckOffTest(unittest.TestCase):
+    """在目標頁把階段打勾（提早做完）：那段時數算已完成，剩下的只排還沒做的階段。"""
+
+    def test_checked_stages_count_as_done_and_free_sessions(self):
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "生命故事", "type": "deadline", "due": day(6), "total_hours": 3.5,
+                                  "stages": [{"title": "撰寫紀錄", "hours": 1}, {"title": "撰寫故事", "hours": 1.5},
+                                             {"title": "修改與校稿", "hours": 1}]})
+        ops.replan(d)
+        g = d["goals"][0]
+        t = core.get_today(d["settings"])
+        future = lambda: [s for s in d["sessions"] if s["goal_id"] == g["id"] and s["status"] == "planned"]  # noqa: E731
+        self.assertAlmostEqual(sum(core.session_hours(s) for s in future()), 3.5)
+        rows = [dict(st, done=i < 2) for i, st in enumerate(g["stages"])]
+        ops.apply(d, "set_goal_stages", {"goal_id": g["id"], "stages": rows, "sync_total": True})
+        ops.replan(d)
+        self.assertAlmostEqual(sum(core.session_hours(s) for s in future()), 1)  # 只剩校稿
+        self.assertTrue(all(s["stage"] == "修改與校稿" for s in future()))
+        p = core.goal_progress(d, g, t)
+        self.assertEqual((p["done_hours"], p["total_hours"]), (2.5, 3.5))
+        rows[1]["done"] = False  # 取消打勾：那段時數又要排回來
+        ops.apply(d, "set_goal_stages", {"goal_id": g["id"], "stages": rows, "sync_total": True})
+        ops.replan(d)
+        self.assertAlmostEqual(sum(core.session_hours(s) for s in future()), 2.5)

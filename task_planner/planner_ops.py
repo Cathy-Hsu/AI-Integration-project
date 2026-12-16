@@ -450,9 +450,20 @@ def set_goal_stages(data: dict, goal_id: str, stages: list[Any], sync_total: boo
     if g["type"] == "weekly":
         raise ValueError("每週目標不分階段。")
     g["stages"] = _stages(stages, g, today(data), data.get("history"))
+    _credit_done_stages(data, g)
     if sync_total:
         g["total_hours"] = _hours(max(0.5, sum(s["hours"] for s in g["stages"])), 0.5, 300, "total_hours")
     return f"「{g['title']}」分成 {len(g['stages'])} 個階段：" + "→".join(s["title"] for s in g["stages"]) + "。"
+
+
+def _credit_done_stages(data: dict, g: dict) -> None:
+    """打勾完成的階段：讀書時段裡沒做到的那部分時數，當作自己在別的時間做完了（算進進度、不再排）。"""
+    for st in g.get("stages") or []:
+        if not st.get("done"):
+            st.pop("credited", None)
+            continue
+        spent = sum(core.credit(s) for s in data["sessions"] if s["goal_id"] == g["id"] and s.get("stage") == st["title"])
+        st["credited"] = core.round_half(max(0.0, float(st["hours"]) - spent))
 
 
 def finish_stage(data: dict, g: dict, title: str) -> str:
@@ -463,6 +474,9 @@ def finish_stage(data: dict, g: dict, title: str) -> str:
     stage["done"] = True
     spent = sum(core.credit(s) for s in data["sessions"] if s["goal_id"] == g["id"] and s.get("stage") == title)
     saved = core.round_half(max(0.0, stage["hours"] - spent)) if spent else 0.0
+    if not spent:  # 沒在讀書時段裡做（自己找時間做完了）：整段時數算已完成
+        _credit_done_stages(data, g)
+        return f"「{title}」完成了"
     if saved >= 0.5:
         stage["hours"] = max(0.5, stage["hours"] - saved)
         g["total_hours"] = max(0.5, float(g["total_hours"]) - saved)

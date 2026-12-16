@@ -409,6 +409,11 @@ def propose_stages(title: str, goal_type: str, due: str | None, total_hours: flo
     return stages
 
 
+def credited_hours(goal: dict) -> float:
+    """階段打勾「提早做完」、但沒有在讀書時段裡做的時數：算成已完成，不再排。"""
+    return sum(float(st.get("credited") or 0) for st in goal.get("stages") or [] if st.get("done"))
+
+
 def stage_for(goal: dict, iso: str) -> str | None:
     stages = goal.get("stages") or []
     if not stages:
@@ -614,7 +619,7 @@ def _plan(data: dict, stable: bool) -> dict:
         last = min(parse_date(g["due"]) - timedelta(days=1), end)
         done_h = done_where(g["id"], lambda s: True)
         kept_h = hours_where(g["id"], lambda s: s["status"] == "planned" and s["date"] >= t_iso)
-        remaining = float(g["total_hours"]) - done_h - kept_h
+        remaining = float(g["total_hours"]) - done_h - credited_hours(g) - kept_h
         if remaining < 0.5:
             continue
         days = [today + timedelta(days=i) for i in range(0, (last - today).days + 1)]
@@ -704,13 +709,23 @@ def _trim_kept(data: dict, kept: list[dict], goals: dict, today: date) -> list[d
         future = sorted((s for s in mine if s["status"] == "planned" and s["date"] >= t_iso),
                         key=lambda s: (s["date"], s["start"]), reverse=True)
         if g["type"] == "deadline":
-            extra = sum(planning_credit(s) for s in mine) + sum(session_hours(s) for s in future) - float(g["total_hours"])
+            extra = (sum(planning_credit(s) for s in mine) + credited_hours(g) + sum(session_hours(s) for s in future)
+                     - float(g["total_hours"]))
+            # 用不到的時數：從最晚的開始拿掉（今天還沒回報的也算，例如階段打勾提早做完），拿整段太多就縮短最後一段
+            spare = lambda s: s["status"] == "planned" and s["date"] >= t_iso and not s.get("pinned")  # noqa: E731
             for s in future:
                 if extra < 0.5:
                     break
-                if movable(s) and session_hours(s) <= extra + 0.25:
+                if not spare(s):
+                    continue
+                h = session_hours(s)
+                if h <= extra + 0.25:
                     drop.add(s["id"])
-                    extra -= session_hours(s)
+                    extra -= h
+                else:
+                    cut = int(extra * 2) / 2
+                    s["end"] = hhmm(minutes(s["start"]) + int(round((h - cut) * 60)))
+                    extra -= cut
         else:
             for wk in {session_week(s) for s in future}:
                 in_wk = [s for s in mine if session_week(s) == wk]
@@ -849,7 +864,7 @@ def repeated_sessions(data: dict, today: date) -> list[dict]:
 def goal_progress(data: dict, g: dict, today: date) -> dict:
     t_iso = today.isoformat()
     ss = [s for s in data["sessions"] if s["goal_id"] == g["id"] and s["status"] in ("planned", "done", "partial")]
-    done_h = sum(credit(s) for s in ss)
+    done_h = sum(credit(s) for s in ss) + credited_hours(g)  # 含打勾提早做完的階段
     planned_h = sum(session_hours(s) for s in ss if s["status"] == "planned" and s["date"] >= t_iso)
     missed = [s for s in missed_sessions(data, today) if s["goal_id"] == g["id"]]
     missed_h = sum(session_hours(s) for s in missed)

@@ -182,6 +182,9 @@ def load() -> dict[str, Any]:
     for k, v in core.DEFAULT_SETTINGS.items():
         data["settings"].setdefault(k, v)
     ops.sync_schedule_notes(data)
+    for g in data["goals"]:  # 舊資料：打勾完成的階段還沒記「已完成時數」→ 補算一次
+        if any(st.get("done") and "credited" not in st for st in g.get("stages") or []):
+            ops._credit_done_stages(data, g)
     ops.replan(data)  # 每次啟動都依「今天」重新排未來的時段
     save(data)
     return data
