@@ -277,6 +277,18 @@ class McpSurfaceTest(unittest.TestCase):
         r = asyncio.run(run("阿哲：二\n小美：2\n嗯我再看看"))
         self.assertEqual((r["best"], r["everyone_ok"], len(r["unclear"])), (2, True, 1))
 
+    def test_reschedule_search_counts_continuous_free_windows_once(self):
+        state = planner_server_mcp.empty()
+        planner_server_mcp.ops.add_event(state, "上午有事", date="2026-12-18", start="08:20", end="10:00")
+        original = {"date": "2026-12-17", "start_time": "07:00", "end_time": "07:40"}
+        slots = agents.reschedule_slots(state, "other-event", original, 40,
+                                        date(2026, 12, 18), date(2026, 12, 19), ())
+        self.assertCountEqual(
+            [(slot["date"], *planner_server_mcp.core.reschedule_window(slot)) for slot in slots],
+            [("2026-12-18", "07:00", "08:20"), ("2026-12-18", "10:00", "22:00"),
+             ("2026-12-19", "07:00", "22:00")],
+        )
+
     def test_scopes_cover_known_tools(self):
         known = set(planner_web.COORDINATE_TOOL["function"]["name"] for _ in [0])
         async def run():
@@ -486,6 +498,10 @@ class McpSurfaceTest(unittest.TestCase):
             meal = {"event_id": "e1", "preview": True, "time_windows": ["lunch"]}
             lunch = client.post("/api/coordinate", json=meal).json()
             self.assertTrue(lunch["ok"], lunch)
+            self.assertGreaterEqual(len(lunch["options"]), 3)
+            self.assertEqual(len({o["slot"]["date"] for o in lunch["options"]}), len(lunch["options"]))
+            self.assertTrue(all(planner_server_mcp.core.reschedule_window(o["slot"]) == ("11:00", "14:00")
+                                for o in lunch["options"]))
             self.assertTrue(any(o["slot"]["date"] == "2026-12-14" for o in lunch["options"]))
             self.assertTrue(all("11:00" <= o["slot"]["start_time"] < o["slot"]["end_time"] <= "14:00"
                                 for o in lunch["options"]))
@@ -507,7 +523,8 @@ class McpSurfaceTest(unittest.TestCase):
             self.assertTrue(broad["ok"], broad)
             starts = {o["slot"]["start_time"] for o in broad["options"]}
             self.assertIn("17:00", starts)
-            self.assertIn("07:00", starts)
+            self.assertTrue(any(planner_server_mcp.core.reschedule_window(o["slot"]) == ("07:00", "22:00")
+                                for o in broad["options"]))
             self.assertEqual(store.read_text(encoding="utf-8"), before_preview)
 
             selection = {"event_id": "e1", "time_windows": ["breakfast", "dinner"],
@@ -521,11 +538,16 @@ class McpSurfaceTest(unittest.TestCase):
             self.assertTrue(proposal["ok"], proposal)
             self.assertEqual(proposal["time_windows"], ["breakfast", "dinner"])
             self.assertCountEqual([o["slot"] for o in proposal["options"]], [morning[0], evening[0]])
-            self.assertIn("1️⃣ ", proposal["message"]["text"])
-            self.assertIn("2️⃣ ", proposal["message"]["text"])
-            self.assertNotIn("3️⃣ ", proposal["message"]["text"])
+            self.assertIn("1️⃣", proposal["message"]["text"])
+            self.assertIn("2️⃣", proposal["message"]["text"])
+            self.assertNotIn("3️⃣", proposal["message"]["text"])
+            self.assertIn("07:00–10:00 都有空", proposal["message"]["text"])
+            self.assertIn("17:00–20:00 都有空", proposal["message"]["text"])
             picked = proposal["options"][0]["slot"]
             args = {"event_id": "e1", "proposal_id": proposal["id"], "revision": 0}
+            flexible_reply = client.post("/api/tally", json={**args, "replies": "阿哲：1"}).json()
+            self.assertEqual(flexible_reply["people"], [])
+            self.assertEqual(flexible_reply["unclear"], ["阿哲：請確認連續空檔中的開始時間。"])
 
             def call(name, **arguments):
                 return client.post("/api/tool", json={"name": name, "args": arguments}).json()

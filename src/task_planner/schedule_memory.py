@@ -9,6 +9,7 @@ def normalize(text: str) -> str:
 
 
 MEMORY = re.compile(r"^(?:(?:可以|能不能|麻煩|請|幫我|替我|你|先)\s*)*(?:記住|記得|記下)(?:一下)?[\s:：]*")
+VERBATIM_NOTE_TAG = "source-verbatim"
 NOTE_ONLY = re.compile(r"不(?:要|用|必|需要).{0,10}(?:新增|安排|排進|加入|放進|同步)|只(?:要)?(?:記|存)|不想|不再|取消|沒有|不要記")
 WEEKDAY = re.compile(r"每(?:一)?(?:個)?(?:禮拜|星期|週|周)([一二三四五六日天1-7])")
 NUM = r"(?:\d{1,2}|[零〇一二兩三四五六七八九十]{1,3})"
@@ -30,6 +31,29 @@ def is_memory_request(text: str) -> bool:
 
 def note_text(text: str) -> str:
     return re.sub(r"^我(?=每)", "", MEMORY.sub("", normalize(text).strip())).strip()
+
+
+def verbatim_note(message: str, proposed: object) -> str | None:
+    """只存這次訊息中的完整原句，或「記住」後面明確交代的內容。"""
+    if not isinstance(proposed, str):
+        return None
+    target = proposed.strip().rstrip("。！!？?").strip()
+    if not target:
+        return None
+    text = message.strip()
+    parts = [text, *re.split(r"(?<=[。！!？?])\s*|\n+", text)]
+    for part in parts:
+        source = part.strip()
+        if is_memory_request(source) and (prefix := MEMORY.match(source)):
+            source = source[prefix.end():].lstrip(" ，,：:")
+        if (1 <= len(source) <= 300 and not source.endswith(("？", "?"))
+                and source.rstrip("。！!").strip() == target):
+            return source
+    return None
+
+
+def verified_note(note: dict) -> bool:
+    return VERBATIM_NOTE_TAG in (note.get("tags") or []) or note.get("calendar_sync") is True
 
 
 def parse_dated_event(text: str, today: date) -> dict | None:

@@ -187,6 +187,12 @@ class PlannerHost:
             try:
                 result = await asyncio.wait_for(self.clients[server].call_tool(name, args), timeout=20.0)
                 ok, text = not result.is_error, tool_text(result)
+                if ok and name == "search_notes":
+                    notes = json.loads(text)
+                    notes["hits"] = [note for note in notes["hits"] if schedule_memory.verified_note(note)]
+                    if not notes["hits"]:
+                        notes["note"] = "沒有相關的已核對備忘。"
+                    text = json.dumps(notes, ensure_ascii=False)
             except Exception as exc:
                 ok, text = False, f"Tool invocation failed ({type(exc).__name__}: {exc})"
         if name != "get_planner_state":
@@ -522,6 +528,8 @@ class PlannerHost:
 
         prompt = await self.clients["planner"].get_prompt("planner_agent", {"today": today})
         system = prompt.messages[0].content.text
+        system += ("\n儲存備忘時，save_note 的文字請逐字使用使用者這次訊息中的完整一句。"
+                   "請勿改寫或摘取零碎詞句。遇到不完整的內容請先詢問使用者。")
         if self.warnings:
             system += "\n系統狀態：" + "；".join(self.warnings)
         # 記憶：每輪先查相關筆記（progressive context loading），對話被截斷也不會忘
@@ -593,6 +601,16 @@ class PlannerHost:
                         status, output, item = await self.propose_write(rid, intent, name, args, message)
                         if item:
                             pending.append(item)
+                    elif name == "save_note":
+                        source = schedule_memory.verbatim_note(message, args.get("text"))
+                        if source is None:
+                            status, output = "BLOCKED", "備忘沒有能逐字核對的完整原文，未儲存。請先向使用者確認。"
+                            self.audit.record(rid, "Guard", name, "blocked", output)
+                        else:
+                            tags = args.get("tags") if isinstance(args.get("tags"), list) else []
+                            ok, output = await self.call("Planner", name, {
+                                "text": source, "tags": [schedule_memory.VERBATIM_NOTE_TAG, *tags[:4]]}, rid)
+                            status = "COMPLETED" if ok else "FAILED"
                     elif (key := f"{name}:{json.dumps(args, sort_keys=True, ensure_ascii=False)}") in seen:
                         status, output = "COMPLETED", f"（這個工具剛剛已用相同參數呼叫過，結果相同，請直接回答）{seen[key]}"
                     else:
@@ -927,6 +945,8 @@ async def me(request: Request) -> JSONResponse:
 
 async def full_state(h: PlannerHost) -> dict[str, Any]:
     state = await h.state()
+    state["notes"] = [{**note, "verified_source": schedule_memory.verified_note(note)}
+                      for note in state.get("notes", [])]
     # 不再維護組員名單：行程上出現過的名字，新增行程時可以點一下帶入
     people = sorted({p for e in state["events"] for p in e.get("participants") or []})
     return {"state": state, "api_version": 9, "ai": h.llm is not None, "people": people,
@@ -1217,7 +1237,8 @@ async def tally(request: Request) -> JSONResponse:
         confirmed = []
         for person in reply["people"]:
             picks = [groups[number - 1] for number in person["ok"]]
-            if any(len(group) > 1 for group in picks):
+            if any(len(group) > 1 or core.flexible_reschedule_slot(proposal["options"][group[0] - 1]["slot"])
+                   for group in picks):
                 reply["unclear"].append(f"{person['name']}：請確認連續空檔中的開始時間。")
             else:
                 confirmed.append({**person, "ok": [group[0] for group in picks]})

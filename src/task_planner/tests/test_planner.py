@@ -661,6 +661,19 @@ class SchedulePropertyTest(unittest.TestCase):
                         self.assertIn(g["id"], flagged)
 
 
+class RemovedSessionReasonTest(unittest.TestCase):
+    """拿掉的讀書時段要帶 lost_hours：0＝時數併到其他時段，>0＝少排了這麼多。"""
+
+    def test_lost_hours(self):
+        s = lambda i, a, b: {"id": i, "goal_id": "g", "date": "2026-12-17", "start": a, "end": b, "status": "planned"}  # noqa: E731
+        goals, today = [{"id": "g", "title": "期末project"}], date(2026, 12, 17)
+        before = [s("1", "09:00", "10:30"), s("2", "10:30", "12:00")]
+        dropped = core.diff_sessions(before, [s("2", "10:30", "12:00")], goals, today)["removed"]
+        self.assertEqual(dropped[0]["lost_hours"], 1.5)
+        merged = core.diff_sessions(before, [s("2", "10:30", "13:30")], goals, today)["removed"]
+        self.assertEqual(merged[0]["lost_hours"], 0.0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

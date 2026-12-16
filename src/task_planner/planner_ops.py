@@ -1179,7 +1179,8 @@ def propose_reschedule(data: dict, event_id: str, candidates: list[dict]) -> dic
         sim = simulate(data, "update_event", args)
         if not sim["valid"]:
             continue
-        options.append({"slot": {"date": c["date"], "start_time": c["start_time"], "end_time": c["end_time"]},
+        slot = {k: c[k] for k in ("date", "start_time", "end_time", "available_from", "available_until") if k in c}
+        options.append({"slot": slot,
                         "apply": {"tool": "update_event", "args": args},
                         "new_issues": [i["message"] for i in sim["new_issues"]],
                         "resolved": [i["message"] for i in sim["resolved_issues"]],
@@ -1213,10 +1214,10 @@ def save_reschedule_proposal(data: dict, event_id: str, expected_event: dict, sl
     original = {"date": event["date"], "start_time": event["start"], "end_time": event["end"]}
     candidates = []
     for slot in slots[:10]:
-        if slot == original or slot in candidates:
+        if all(slot.get(key) == value for key, value in original.items()) or slot in candidates:
             continue
         try:
-            _check_reschedule_slot(data, event, slot)
+            _check_reschedule_slot(data, event, slot, whole_window=True)
         except (KeyError, ValueError):
             continue
         candidates.append(slot)
@@ -1254,7 +1255,7 @@ def save_reschedule_replies(data: dict, event_id: str, proposal_id: str,
     return {k: v for k, v in proposal.items() if k != "source"}
 
 
-def _check_reschedule_slot(data: dict, event: dict, slot: dict) -> None:
+def _check_reschedule_slot(data: dict, event: dict, slot: dict, *, whole_window: bool = False) -> None:
     day = core.parse_date(slot["date"])
     start = core.minutes(core.check_time(slot["start_time"]))
     end = core.minutes(core.check_time(slot["end_time"]))
@@ -1265,6 +1266,13 @@ def _check_reschedule_slot(data: dict, event: dict, slot: dict) -> None:
     now = core.now_minute(data["settings"])
     if day < current_day or (day == current_day and now is not None and start <= now):
         raise ValueError("這個時段已經過了，請重新選時間。")
+    if whole_window:
+        available_from, available_until = core.reschedule_window(slot)
+        lower = core.minutes(core.check_time(available_from))
+        upper = core.minutes(core.check_time(available_until))
+        if not lower <= start < end <= upper:
+            raise ValueError("試算時間須在候選空檔內。")
+        start, end = lower, upper
     if any(lo < end and start < hi for lo, hi in core.day_busy(data, day, event["id"])):
         raise ValueError("這個時段現在已被占用，請重新找候選時段。")
 

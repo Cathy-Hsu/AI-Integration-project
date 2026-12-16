@@ -280,6 +280,8 @@ a.btn{text-decoration:none;display:inline-block}
 .log{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-direction:column;gap:6px;max-height:340px;overflow:auto;font-size:.8rem}
 .log li{border-left:3px solid var(--line-c);padding:2px 8px}
 .log li.bad{border-color:var(--rose-d)} .log li.wait{border-color:var(--cream-d)} .log li.good{border-color:var(--sage-d)}
+.notes-help{margin:6px 0 0;font-size:.86rem}
+.note-text{display:block;overflow-wrap:anywhere}
 .note-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;margin-top:4px}
 .note-meta .btn{margin-left:auto}
 .log b{font-weight:500}
@@ -439,6 +441,9 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 details.more{border:var(--line);border-radius:14px;padding:6px 12px;background:#fff}
 details.more summary{cursor:pointer;font-size:.86rem;color:var(--ink-soft)}
 details.more[open] summary{margin-bottom:8px}
+details.admin-fold{margin-top:12px;border-top:var(--line);padding-top:10px}
+details.admin-fold>summary{cursor:pointer;font-family:var(--serif);letter-spacing:.06em}
+details.admin-fold[open]>summary{margin-bottom:8px}
 .report{white-space:pre-wrap;font-family:var(--font);font-size:.86rem;line-height:1.65;background:#fff;border:var(--line);border-radius:14px;padding:12px;margin:0;max-height:52dvh;overflow:auto}
 .stages[data-editgoal]{cursor:pointer}
 #calendarCard{scroll-margin-top:80px}
@@ -673,22 +678,6 @@ html.chat-mode #appMain{padding-bottom:0}
       </form>
     </div>
 
-    <div class="card" id="notesCard">
-      <h2><span class="orn"></span>助理的記憶筆記</h2>
-      <small>助理會從對話記下你請它記住的事，也可能留下日後有用的人名、時間或地點。你再問到相關事情時，助理會查這些筆記。</small>
-      <ul class="log" id="noteList"></ul>
-    </div>
-
-    <div class="card" id="auditCard">
-      <div class="card-head">
-        <h2><span class="orn"></span>稽核紀錄</h2>
-        <button class="btn sm" type="button" id="auditRefresh">重新整理</button>
-      </div>
-      <small>每一次工具呼叫、Guard 的判斷、Auditor 的試算與驗證都會記錄下來；同一個請求共用一個編號。</small>
-      <ul class="log" id="auditList"></ul>
-      <details class="policy"><summary>撞期優先政策（系統怎麼決定誰該讓）</summary><div id="policyText">讀取中…</div></details>
-    </div>
-
     <div class="card" id="demoCard">
       <div class="card-head"><h2><span class="orn"></span>展示資料</h2></div>
       <p id="demoTxt" style="margin:0 0 10px;font-size:.92rem"></p>
@@ -708,6 +697,31 @@ html.chat-mode #appMain{padding-bottom:0}
         <button class="btn sm" type="button" id="changePasswordBtn">修改密碼</button>
         <button class="btn sm" type="button" id="logoutBtn">登出</button>
       </div>
+    </div>
+    <!-- 管理員工具：備忘錄與稽核紀錄平常收合，只有管理員看得到 -->
+    <div class="card" id="adminCard">
+      <h2><span class="orn"></span>管理員工具</h2>
+      <small>給管理員除錯與展示用，一般使用者不會看到。</small>
+      <details class="admin-fold" id="notesCard">
+        <summary>助理備忘錄</summary>
+        <p class="notes-help">這裡收錄你在聊天裡說過的原句，方便助理在你問到相關事情時查找。</p>
+        <p class="notes-help">例如你說「幫我記住，我跟阿哲同組」，下次問「我跟誰同組？」助理就可以查這裡。</p>
+        <ul class="log" id="noteList"></ul>
+        <details class="more" id="legacyNotes" hidden>
+          <summary>較舊的備忘（原文未核對）</summary>
+          <small>這些備忘可能是助理以前整理的句子，現在先從回答時使用的備忘裡移出。</small>
+          <ul class="log" id="legacyNoteList"></ul>
+        </details>
+      </details>
+      <details class="admin-fold" id="auditCard">
+        <summary>稽核紀錄</summary>
+        <div style="display:flex;justify-content:flex-end;margin-bottom:6px">
+          <button class="btn sm" type="button" id="auditRefresh">重新整理</button>
+        </div>
+        <small>每一次工具呼叫、Guard 的判斷、Auditor 的試算與驗證都會記錄下來；同一個請求共用一個編號。</small>
+        <ul class="log" id="auditList"></ul>
+        <details class="policy"><summary>撞期優先政策（系統怎麼決定誰該讓）</summary><div id="policyText">讀取中…</div></details>
+      </details>
     </div>
   </section>
 </main>
@@ -1175,10 +1189,10 @@ function applyState(r) {
   if ("ai" in r) AI = r.ai;
   if ("user" in r) { USER = r.user || null; applyRole(); }
 }
-/* 一般帳號不顯示「助理記得的事」「稽核紀錄」（給管理員與評審看的）；雲端帳號沒有展示資料切換 */
+/* 一般帳號不顯示「管理員工具」（備忘錄、稽核紀錄，給管理員與評審看的）；雲端帳號沒有展示資料切換 */
 const isAdmin = () => !USER || USER.admin;
 function applyRole() {
-  $("#notesCard").hidden = $("#auditCard").hidden = !isAdmin();
+  $("#adminCard").hidden = !isAdmin();
   $("#demoCard").hidden = !!S?.cloud;
   $("#acctRow").hidden = !USER;
   $("#acctEmail").textContent = USER?.email || "";
@@ -1295,7 +1309,7 @@ function mergeChanges(list) {
 /* ---------- 排程變動 ---------- */
 let SEEN_CHG = 0;
 try { SEEN_CHG = +(localStorage.getItem("seenChg") || 0); } catch (e) {}
-const CAUSE = {add_event: "新的行程佔到了原本的讀書時間，Bloomly 把那幾段挪開了。", add_events: "匯入的行程佔到了讀書時間，那幾段挪開了。",
+const CAUSE = {add_event: "新的行程佔到了原本的讀書時間，Bloomly 重新安排了那幾段。", add_events: "匯入的行程佔到了讀書時間，那幾段挪開了。",
   update_event: "行程改了時間，讀書時段跟著讓開。", delete_event: "行程刪掉了，空出來的時間重新分配。",
   update_settings: "可以讀書的時間改了，排程會依新的空檔安排。", new_day: "跨日後，Bloomly 依目標剩餘時數重新排程。",
   report_session: "依你的回報，把還沒讀完的時數排進之後的空檔。", reschedule_missed: "把沒做到的時段補進最近的空檔。",
@@ -1303,11 +1317,15 @@ const CAUSE = {add_event: "新的行程佔到了原本的讀書時間，Bloomly 
   delete_goal: "刪掉的目標空出時間，重新分配。", mark_session: "依你打勾的結果調整了時段。",
   optimize: "你按了「幫我重排」：沒固定的時段依截止日先後重新分配。"};
 const sl = x => `${mdw(x.date)} ${x.start}–${x.end}`;
+/* 拿掉一段讀書時段的原因：時數併到其他時段、本來就不需要了（回報、改目標），或排不下 */
+const SHRINK = ["report_session", "mark_session", "update_goal", "set_goal_stages", "delete_goal"];
+const removedWhy = (x, cause) => !x.lost_hours ? "拿掉了，這段時數併到其他讀書時段"
+  : SHRINK.includes(cause) ? "拿掉了（時數夠了或不再需要）" : `拿掉了，其他空檔排不下（少排 ${x.lost_hours} 小時）`;
 const who = x => `${esc(x.goal)}${x.stage ? `<small>｜${esc(x.stage)}</small>` : ""}`;
 function changesHTML(ch) {
   return `<p style="margin:0 0 6px;font-size:.9rem">${esc(CAUSE[ch.cause] || "讀書時段重新安排了。")}</p>`
     + ch.moves.map(m => `<div class="mv"><b>${who(m.from)}</b><span class="ar"><span class="old">${sl(m.from)}</span> → <span class="new">${sl(m.to)}</span></span></div>`).join("")
-    + ch.removed.map(x => `<div class="mv"><b>${who(x)}</b><span class="ar"><span class="old">${sl(x)}</span> → 拿掉了（時數夠了或不再需要）</span></div>`).join("")
+    + ch.removed.map(x => `<div class="mv"><b>${who(x)}</b><span class="ar"><span class="old">${sl(x)}</span> → ${removedWhy(x, ch.cause)}</span></div>`).join("")
     + ch.added.slice(0, 6).map(x => `<div class="mv"><b>${who(x)}</b><span class="ar">新排在 <span class="new">${sl(x)}</span></span></div>`).join("")
     + (ch.added.length > 6 ? `<div class="mv"><small>還有 ${ch.added.length - 6} 段，可以到行事曆看</small></div>` : "");
 }
@@ -1328,7 +1346,7 @@ function renderChangeCard() {
   if ($("#chgCard").hidden) return;
   const preview = [
     ...c.moves.slice(0, 2).map(m => `<div class="mv"><b>${who(m.from)}</b><span class="ar"><span class="old">${sl(m.from)}</span> → <span class="new">${sl(m.to)}</span></span></div>`),
-    ...c.removed.slice(0, 2).map(x => `<div class="mv"><b>${who(x)}</b><small>${sl(x)} 已取消</small></div>`),
+    ...c.removed.slice(0, 2).map(x => `<div class="mv"><b>${who(x)}</b><small>${sl(x)} ${removedWhy(x, c.cause)}</small></div>`),
     ...c.added.slice(0, 2).map(x => `<div class="mv"><b>${who(x)}</b><span class="ar">新排在 <span class="new">${sl(x)}</span></span></div>`)
   ].slice(0, 2);
   const onlyAdded = c.added.length === n;
@@ -2034,16 +2052,21 @@ function renderDemo() {
   $("#demoBtn").textContent = S.demo ? "換回我的資料" : "換成展示範例";
 }
 function renderNotes() {
-  const notes = S.notes || [];
-  $("#noteList").innerHTML = notes.length ? notes.slice().reverse().map(n => {
+  const notes = (S.notes || []).slice().reverse();
+  const verified = notes.filter(n => n.verified_source);
+  const legacy = notes.filter(n => !n.verified_source);
+  const noteRow = n => {
     const [, date, time] = String(n.created || "").match(/^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}))?/) || [];
-    const recorded = date ? `記錄於 ${date.replaceAll("-", "/")}${time ? ` ${time}` : ""}` : "記錄時間不詳";
+    const recorded = date ? `助理存於 ${date.replaceAll("-", "/")}${time ? ` ${time}` : ""}` : "儲存時間不詳";
     const linked = n.calendar_event_id && eventOf(n.calendar_event_id);
-    return `<li class="good">${esc(n.text)}<div class="note-meta"><small>${recorded}</small>
-      ${linked ? "<small>已連結行事曆</small>" : ""}
-      <button class="btn sm" type="button" data-unnote="${esc(n.id)}" aria-label="刪除這則筆記">刪除</button></div></li>`;
-  }).join("")
-    : `<li class="soft">還沒有記住任何事。對助理說「記住：…」就會記下來。</li>`;
+    return `<li class="good"><span class="note-text">${esc(n.text)}</span><div class="note-meta"><small>${recorded}</small>
+      ${linked ? "<small>有對應的行事曆行程</small>" : ""}
+      <button class="btn sm" type="button" data-unnote="${esc(n.id)}" aria-label="刪除這則備忘">刪除</button></div></li>`;
+  };
+  $("#noteList").innerHTML = verified.length ? verified.map(noteRow).join("")
+    : `<li class="soft">目前沒有已核對的備忘。</li>`;
+  $("#legacyNotes").hidden = !legacy.length;
+  $("#legacyNoteList").innerHTML = legacy.map(noteRow).join("");
 }
 
 /* ---------- 目標：新增／編輯／分階段 ---------- */
@@ -2251,7 +2274,7 @@ function openEvent(id = null) {
   foot.querySelector("[data-delevent]")?.remove();
   if (e) foot.insertAdjacentHTML("afterbegin", `<button class="btn" type="button" data-delevent="${e.id}" style="margin-right:auto">刪除</button>`);
   syncEventKind();
-  checkedKey = null; $("#eventCheck").hidden = true; $("#eventCheck").innerHTML = "";
+  checkedKey = previewKey = null; $("#eventCheck").hidden = true; $("#eventCheck").innerHTML = "";
   $("#eventDlg").showModal();
 }
 function syncEventKind() {
@@ -2398,6 +2421,8 @@ async function decide(id, approve) {
 
 /* ---------- 改期協調（Coordinator） ---------- */
 const slotTxt = s => `${mdw(s.date)} ${s.start_time}–${s.end_time}`;
+const hasFlexibleStart = s => s.available_from && (s.available_from !== s.start_time || s.available_until !== s.end_time);
+const rangeTxt = s => hasFlexibleStart(s) ? `${mdw(s.date)} ${s.available_from}–${s.available_until}` : slotTxt(s);
 const whoCanAttend = (r, option) => (r.members || []).filter(name => r.replies?.[name]?.includes(option));
 function coordImpactHTML(o) {
   const changes = [...(o.moves || []).map(m => `<li>${esc(m.from.goal)}：${sl(m.from)} → ${sl(m.to)}</li>`),
@@ -2413,18 +2438,20 @@ function coordHTML(r, selectedOption = 1) {
   const names = r.members || [];
   const replies = r.replies || {};
   const lineGroups = r.line_option_groups || [];
-  const hasCombinedTimes = lineGroups.some(group => group.length > 1);
+  const hasCombinedTimes = lineGroups.some(group => group.length > 1)
+    || r.options.some(o => hasFlexibleStart(o.slot));
   const missing = names.filter(name => !Object.hasOwn(replies, name));
   const anyCommon = r.options.some((_, i) => names.every(name => replies[name]?.includes(i + 1)));
   const opts = r.options.map((o, i) => {
     const count = whoCanAttend(r, i + 1).length;
-    const picked = `方案 ${i + 1} · ${slotTxt(o.slot)}`;
+    const picked = `方案 ${i + 1} · ${rangeTxt(o.slot)}`;
     const lineNumber = hasCombinedTimes ? lineGroups.findIndex(group => group.includes(i + 1)) + 1 : 0;
     const label = r.id && !r.stale
       ? `<label class="slot-pick"><input type="radio" name="co-slot" value="${i + 1}" data-coslot ${selectedOption === i + 1 ? "checked" : ""}><b>${picked}</b></label>`
       : `<b>${picked}</b>`;
     return `<div class="opt">${label}
       ${lineNumber ? `<small>LINE 方案 ${lineNumber}</small>` : ""}
+      ${hasFlexibleStart(o.slot) ? `<small>目前試算 ${esc(o.slot.start_time)}–${esc(o.slot.end_time)}</small>` : ""}
       ${r.id && names.length ? `<small>${count}/${names.length} 位組員可以${count === names.length ? " · 全員已確認" : ""}</small>` : ""}
       ${coordImpactHTML(o)}</div>`;
   }).join("");
@@ -2442,7 +2469,7 @@ function coordHTML(r, selectedOption = 1) {
   const rows = r.id && names.length && !r.stale ? `<form class="reply-form">
     <b>登記組員回覆</b>
     <small>在 LINE 確認後，勾選「已回覆」和對方可以的時段。都不行就只勾「已回覆」。</small>
-    ${hasCombinedTimes ? "<small>LINE 裡合併顯示的空檔，請先問清楚開始時間，再勾選對應的方案。</small>" : ""}
+    ${hasCombinedTimes ? "<small>請確認組員可以在方案列出的試算時間開始，再勾選該方案。若約了區間內的其他時間，可以到行事曆修改。</small>" : ""}
     <p class="soft">已登記 ${names.length - missing.length}/${names.length} 人${missing.length
       ? ` · 待回覆：${esc(missing.join("、"))}` : anyCommon ? " · 已找到共同時段" : " · 沒有共同時段，可重新選候選"}。</p>
     ${names.map(name => `<fieldset class="reply-row"><legend>${esc(name)}</legend>
@@ -2555,14 +2582,16 @@ async function openCoordinate(id) {
         return;
       }
       if (!Array.isArray(r.options) || !r.options.length) throw new Error("找不到可用時段。");
-      showStatus("");
+      widen.hidden = !(r.options.length < 3 && windows.length);
+      showStatus(r.options.length < 3 ? `未來 14 天在所選範圍裡只找到 ${r.options.length} 個可約的空檔。` : "");
       result.hidden = true;
       candidates.hidden = false;
       const hasMembers = Boolean(e.participants?.length);
       candidates.innerHTML = `<form class="stack">
         <h3 class="coord-step">${hasMembers ? "勾選要分享的時段" : "勾選候選時段"}（最多 3 個）</h3>
         <div class="opts">${r.options.map((o, i) => `<div class="opt">
-          <label class="slot-pick"><input type="checkbox" name="slot" value="${i}"><b>${esc(slotTxt(o.slot))}</b></label>
+          <label class="slot-pick"><input type="checkbox" name="slot" value="${i}"><b>${esc(rangeTxt(o.slot))}</b></label>
+          ${hasFlexibleStart(o.slot) ? `<small>以 ${esc(o.slot.start_time)}–${esc(o.slot.end_time)} 試算</small>` : ""}
           ${coordImpactHTML(o)}</div>`).join("")}</div>
         <div class="acts"><button class="btn sm" type="button" data-cancel-preview>返回</button>
           <button class="btn sm pink" type="submit" disabled>${hasMembers ? "建立分享草稿" : "建立改期單"}</button></div>
@@ -2845,17 +2874,17 @@ document.addEventListener("click", async e => {
     const names = inp.value.split(/[,，、\s]+/).filter(Boolean);
     if (!names.includes(d.addname)) inp.value = [...names, d.addname].join("、");
   }
-  else if (d.unnote) tool("delete_note", {note_id: d.unnote}, "已刪除這則筆記");
+  else if (d.unnote) tool("delete_note", {note_id: d.unnote}, "已刪除這則備忘");
   else if (d.useslot) {
     const f = $("#eventForm"), [dt, st, et] = d.useslot.split("|");
-    f.date.value = dt; f.start.value = st; f.end.value = et; checkedKey = null;
+    f.date.value = dt; f.start.value = st; f.end.value = et; checkedKey = previewKey = null;
     $("#eventCheck").textContent = `已選 ${slotTxt({date: dt, start_time: st, end_time: et})}。儲存後才會更新行事曆。`;
     f.querySelector('[type="submit"]').focus();
   }
   else if (d.saveanyway || d.thenmove) {
     const f = $("#eventForm"), args = eventFormValues(f);
     if (checkedKey !== JSON.stringify(args) || !f.reportValidity()) return f.requestSubmit();
-    await saveEvent(args, d.thenmove || null);
+    await saveEvent(args, d.thenmove || null, true);
   }
 });
 /* 打目標名稱時自動猜種類（使用者自己點過就不再改） */
@@ -3071,17 +3100,19 @@ $("#eventForm").addEventListener("submit", async e => {
   e.preventDefault();
   const submit = e.target.querySelector('[type="submit"]');
   if (submit.disabled || busy) return;
-  const args = eventFormValues(e.target);
+  const args = eventFormValues(e.target), key = JSON.stringify(args);
   submit.disabled = true;
   try {
+    if (previewKey === key) return await saveEvent(args, null, true);  // 已經看過讀書時段怎麼讓，再按一次儲存就存
     const c = await checkEvent(args);
     if (c === null) return;
-    checkedKey = JSON.stringify(args);
+    checkedKey = key;
     if (c.conflicts.length) return drawCheck(c, args.title);
+    if (movesNote(c)) { previewKey = key; return drawMoves(c); }
     await saveEvent(args);
   } finally { submit.disabled = false; }
 });
-let checkedKey = null;
+let checkedKey = null, previewKey = null;
 async function checkEvent(args) {
   try {
     const r = await post("/api/tool", {name: "check_event", args: {event: args, event_id: editingEvent || ""}});
@@ -3092,13 +3123,14 @@ async function checkEvent(args) {
   } catch (e) { toast("連線失敗", true); return null; }
 }
 const movesNote = c => (c.moves || []).length || (c.removed || []).length
-  ? `<small>存檔後，這幾段讀書時間會讓開：</small><ul class="log">${(c.moves || []).map(m => `<li>「${esc(m.from.goal)}」${sl(m.from)} → <b>${sl(m.to)}</b></li>`).join("")}${(c.removed || []).map(x => `<li>「${esc(x.goal)}」${sl(x)} → 拿掉</li>`).join("")}</ul>` : "";
-async function saveEvent(args, after = null) {
+  ? `<small>存檔後，這幾段讀書時間會讓開：</small><ul class="log">${(c.moves || []).map(m => `<li>「${esc(m.from.goal)}」${sl(m.from)} → <b>${sl(m.to)}</b></li>`).join("")}${(c.removed || []).map(x => `<li>「${esc(x.goal)}」${sl(x)} → ${removedWhy(x, "add_event")}</li>`).join("")}</ul>` : "";
+async function saveEvent(args, after = null, previewed = false) {
   const wasNew = !editingEvent;
-  const options = {changesDialog: !after};
+  const options = {changesDialog: !after && !previewed};  // 存檔前已經看過預覽，就不再跳一次「讀書時段調整了」
   const ok = editingEvent ? await tool("update_event", {event_id: editingEvent, ...args}, `已更新「${args.title}」`, options)
                           : await tool("add_event", args, `已加入「${args.title}」`, options);
   if (!ok) return;
+  if (previewed) markChangesSeen(S.changes?.seq);
   $("#eventDlg").close();
   if (after) return openCoordinate(after);
   // 新增考試：問要不要順便建立「準備這個考試」的目標（行事曆放考試本身，目標放準備）
@@ -3106,6 +3138,14 @@ async function saveEvent(args, after = null) {
     if (await confirmBox(`要幫「${args.title}」排讀書時間嗎？`, "考試本身已經放進行事曆。建立一個目標，Bloomly 會依範圍分階段，排進考前的空檔。", "好，建立目標", "先不用"))
       openGoal(null, {title: `準備${args.title}`, due: args.date, kind: "exam"});
   }
+}
+/* 沒撞到行程、只會動到讀書時段：先列出哪幾段會讓開，確認後才存 */
+function drawMoves(c) {
+  const box = $("#eventCheck");
+  box.innerHTML = `${movesNote(c)}<small>確定的話按「確認儲存」；也可以先改時間。</small>
+    <div class="acts" style="justify-content:flex-start"><button class="btn sm pink" type="button" data-saveanyway="true">確認儲存</button></div>`;
+  box.hidden = false;
+  box.scrollIntoView({block: "nearest", behavior: motionReduced() ? "auto" : "smooth"});
 }
 function drawCheck(c, title) {
   const box = $("#eventCheck");

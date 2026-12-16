@@ -361,27 +361,37 @@ LEGACY_RESCHEDULE_WINDOWS = {"any": (), "lunch": ("lunch",), "dinner": ("dinner"
 
 def reschedule_slots(state: dict, event_id: str, original: dict, duration: int, lo: date, hi: date,
                      meals: tuple[str, ...]) -> list[dict]:
-    busy = core.busy_intervals(state, lo, hi, event_id)
-    if meals:
-        slots = [slot for meal in meals for slot in
-                 core.find_free_slots(busy, duration, lo, hi, *MEAL_WINDOWS[meal],
-                                      limit=6 // len(meals), skip_slot=original)]
-        return sorted(slots, key=lambda slot: (slot["date"], slot["start_time"]))
-
-    # 優先看看接近原本時間的空檔，另外留一些其他時段給使用者挑。
-    first, last = 7 * 60, 22 * 60
-    start = core.minutes(original["start_time"])
-    same_time = core.find_free_slots(busy, duration, lo, hi,
-                                     core.hhmm(max(first, start)), core.hhmm(min(last, start + duration)),
-                                     limit=2, skip_slot=original)
-    nearby = core.find_free_slots(busy, duration, lo, hi,
-                                  core.hhmm(max(first, start - 60)),
-                                  core.hhmm(min(last, start + 60 + duration)),
-                                  limit=3, skip_slot=original)
-    preferred = (same_time + [slot for slot in nearby if slot not in same_time])[:3]
-    broad = core.find_free_slots(busy, duration, lo, hi, core.hhmm(first), core.hhmm(last),
-                                 limit=8, skip_slot=original)
-    return (preferred + [slot for slot in broad if slot not in preferred])[:5]
+    """每一段連續空檔只出一個候選，並選一個可用的開始時間供試算。"""
+    ranges = [MEAL_WINDOWS[meal] for meal in meals] or [("07:00", "22:00")]
+    original_start = core.minutes(original["start_time"])
+    slots = []
+    for offset in range((hi - lo).days + 1):
+        day = lo + timedelta(days=offset)
+        iso = day.isoformat()
+        occupied = sorted(core.day_busy(state, day, event_id))
+        for start_time, end_time in ranges:
+            first, last = core.minutes(start_time), core.minutes(end_time)
+            for next_start, next_end in occupied + [(last, last)]:
+                end = min(next_start, last)
+                if end - first >= duration:
+                    latest_start = end - duration
+                    start = first if meals else min(max(original_start, first), latest_start)
+                    if iso == original["date"] and start == original_start:
+                        if latest_start > start:
+                            start = min(latest_start, start + core.STEP)
+                        elif first < start:
+                            start = max(first, start - core.STEP)
+                    slot = {"date": iso, "start_time": core.hhmm(start), "end_time": core.hhmm(start + duration)}
+                    if slot != original:
+                        if end - first > duration:
+                            slot.update(available_from=core.hhmm(first), available_until=core.hhmm(end))
+                        slots.append(slot)
+                first = max(first, next_end)
+                if first >= last:
+                    break
+    if not meals:
+        slots.sort(key=lambda slot: abs(core.minutes(slot["start_time"]) - original_start))
+    return slots[:8]  # 試算會略過無效候選，預覽最多回傳五個
 
 
 async def coordinate_reschedule(host: Any, rid: str, event_id: str, reason: str = "", days: int = 14,

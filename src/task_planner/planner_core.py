@@ -766,13 +766,18 @@ def diff_sessions(before: list[dict], after: list[dict], goals: list[dict], toda
         return {"id": s["id"], "goal_id": s["goal_id"], "goal": titles.get(s["goal_id"], ""), "stage": s.get("stage"),
                 "date": s["date"], "start": s["start"], "end": s["end"]}
 
+    def planned_hours(ss: dict[str, dict], gid: str) -> float:
+        return sum(session_hours(s) for s in ss.values() if s["goal_id"] == gid)
+
     moves, new, cancelled = [], [], []
     for gid in dict.fromkeys(s["goal_id"] for s in removed + added):
         r = [s for s in removed if s["goal_id"] == gid]
         a = [s for s in added if s["goal_id"] == gid]
         for x, y in zip(r, a):
             moves.append({"from": brief(x), "to": brief(y)})
-        cancelled += [brief(x) for x in r[len(a):]]
+        # 拿掉的時段要說清楚時數去哪了：這個目標之後排的總時數沒變少＝併到其他時段；變少＝少排了這麼多
+        lost = round(planned_hours(fb, gid) - planned_hours(fa, gid), 1)
+        cancelled += [{**brief(x), "lost_hours": max(lost, 0.0)} for x in r[len(a):]]
         new += [brief(y) for y in a[len(r):]]
     return {"moves": moves, "added": new, "removed": cancelled}
 
@@ -796,7 +801,8 @@ def describe_changes(ch: dict, focus_goal: str | None = None, limit: int = 4) ->
     for s in others[:limit]:
         parts.append(f"「{s['goal']}」加了一段 {slot_text(s)}")
     for s in ch["removed"][:limit]:
-        parts.append(f"「{s['goal']}」{slot_text(s)} 這段拿掉了")
+        why = f"（少排了 {s['lost_hours']:g} 小時）" if s.get("lost_hours") else "（時數併到其他時段）"
+        parts.append(f"「{s['goal']}」{slot_text(s)} 這段拿掉了{why}")
     return "；".join(parts)
 
 
@@ -1262,13 +1268,21 @@ def conflict_decision(a: dict, b: dict) -> dict[str, Any]:
 
 # ---------- 忙碌時段與空檔（改期協調用） ----------
 
+def reschedule_window(slot: dict[str, str]) -> tuple[str, str]:
+    return slot.get("available_from", slot["start_time"]), slot.get("available_until", slot["end_time"])
+
+
+def flexible_reschedule_slot(slot: dict[str, str]) -> bool:
+    return reschedule_window(slot) != (slot["start_time"], slot["end_time"])
+
+
 def reschedule_option_groups(options: list[dict[str, str]]) -> list[list[int]]:
     """依序回傳分享區間所含的原方案編號（從 1 開始）。"""
-    ordered = sorted(enumerate(options, 1), key=lambda item: (item[1]["date"], item[1]["start_time"]))
+    ordered = sorted(enumerate(options, 1), key=lambda item: (item[1]["date"], reschedule_window(item[1])[0]))
     groups: list[list[tuple[int, dict[str, str]]]] = []
     for index, slot in ordered:
         if (groups and groups[-1][0][1]["date"] == slot["date"]
-                and slot["start_time"] <= max(other["end_time"] for _, other in groups[-1])):
+                and reschedule_window(slot)[0] <= max(reschedule_window(other)[1] for _, other in groups[-1])):
             groups[-1].append((index, slot))
         else:
             groups.append([(index, slot)])
@@ -1288,8 +1302,7 @@ def busy_intervals(data: dict, date_from: date, date_to: date, exclude_event: st
 
 def find_free_slots(busy: list[dict], duration_min: int, date_from: date, date_to: date,
                     earliest: str = "09:00", latest: str = "22:00", step: int = 30,
-                    per_day: int = 2, limit: int = 8, weekday_earliest: str | None = None,
-                    skip_slot: dict[str, str] | None = None) -> list[dict]:
+                    per_day: int = 2, limit: int = 8, weekday_earliest: str | None = None) -> list[dict]:
     """在所有人都沒有忙碌的時間裡找出長度足夠的時段；每天最多 per_day 個，讓候選分散在不同天。
     weekday_earliest：平日白天通常要上課，可以讓平日從較晚的時間開始找。"""
     if duration_min <= 0:
@@ -1307,9 +1320,8 @@ def find_free_slots(busy: list[dict], duration_min: int, date_from: date, date_t
         t = minutes(weekday_earliest) if weekday_earliest and d.weekday() < 5 else lo
         while t + duration_min <= hi and found < per_day and len(slots) < limit:
             end = t + duration_min
-            slot = {"date": iso, "start_time": hhmm(t), "end_time": hhmm(end)}
-            if slot != skip_slot and all(end <= s or t >= e for s, e in taken):
-                slots.append(slot)
+            if all(end <= s or t >= e for s, e in taken):
+                slots.append({"date": iso, "start_time": hhmm(t), "end_time": hhmm(end)})
                 found += 1
                 t = end
             else:

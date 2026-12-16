@@ -11,6 +11,22 @@ import schedule_memory as memory
 
 
 class ScheduleMemoryTest(unittest.TestCase):
+    def test_memory_keeps_the_complete_original_sentence(self):
+        sentence = "我習慣在圖書館二樓讀書。"
+        self.assertEqual(memory.verbatim_note(f"幫我記住{sentence}", sentence[:-1]), sentence)
+        self.assertEqual(memory.verbatim_note(f"今天下雨。{sentence}", sentence), sentence)
+
+    def test_memory_rejects_rewrites_fragments_and_questions(self):
+        message = "我習慣在圖書館二樓讀書。"
+        for proposed in ["習慣圖二讀", "圖書館二樓", "使用者喜歡在圖書館讀書", "", None]:
+            self.assertIsNone(memory.verbatim_note(message, proposed))
+        self.assertIsNone(memory.verbatim_note("你記得我在哪裡讀書嗎？", "你記得我在哪裡讀書嗎"))
+
+    def test_only_notes_with_source_evidence_are_verified(self):
+        self.assertTrue(memory.verified_note({"tags": [memory.VERBATIM_NOTE_TAG]}))
+        self.assertTrue(memory.verified_note({"calendar_sync": True}))
+        self.assertFalse(memory.verified_note({"tags": ["偏好"], "calendar_sync": False}))
+
     def test_dated_event_uses_next_calendar_week_and_requires_clear_times(self):
         today = date(2026, 12, 9)
         expected = {"title": "專題驗收", "date": "2026-12-14", "start": "12:00", "end": "12:30"}

@@ -51,9 +51,9 @@ def draft_option_lines(options: list[dict[str, str]]) -> list[str]:
     lines = []
     for index, group in enumerate(core.reschedule_option_groups(options[:len(MARKS)])):
         slots = [options[number - 1] for number in group]
-        span = label(slots[0]["date"], min(slot["start_time"] for slot in slots),
-                     max(slot["end_time"] for slot in slots))
-        if len(slots) == 1:
+        windows = [core.reschedule_window(slot) for slot in slots]
+        span = label(slots[0]["date"], min(start for start, _ in windows), max(end for _, end in windows))
+        if len(slots) == 1 and not core.flexible_reschedule_slot(slots[0]):
             lines.append(f"{MARKS[index]} {span}")
         else:
             lines.append(f"{MARKS[index]}{span} 都有空")
