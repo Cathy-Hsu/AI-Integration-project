@@ -354,6 +354,8 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 .evt .tm{flex:none;font-size:.76rem;color:var(--ink-soft)}
 .evt .tx{flex:1;min-width:0}
 .evt .acts{margin:0}
+.evt.clash{border:1.5px solid var(--rose-dd);background:#fff8f7}
+.clash-mark{display:inline-grid;place-items:center;width:13px;height:13px;border-radius:50%;background:var(--rose-dd);color:#fff;font-size:.6rem;font-style:normal;font-weight:700;line-height:1}
 .missed{border:1.5px solid var(--cream-d);background:#FFFBF2}
 .missed .row{display:flex;flex-direction:column;gap:4px;border-top:1px dashed var(--cream-d);padding:8px 0}
 .missed .row:first-of-type{border-top:0}
@@ -1628,13 +1630,25 @@ function evtMeta(e) {
   return `${info.length ? `<small class="evt-meta">${info.join(" · ")}</small>` : ""}${e.buffer_minutes
     ? `<small class="evt-buffer">結束後空 ${e.buffer_minutes} 分鐘，不排別的事</small>` : ""}`;
 }
-function eventRow(e, day, {tools = false} = {}) {
-  const k = e.kind === "class" ? "k-class" : e.kind === "exam" ? "k-exam" : "k-event";
+/* 這天互相撞期的行程 id；規則跟後端 overlapping_events 一樣（課跟課、課跟考試不算，時間待補的不算） */
+function clashIds(day) {
+  const m = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
+  const evs = eventsOn(day).filter(e => !e.time_pending && e.start && e.end), out = new Set();
+  evs.forEach((a, i) => evs.slice(i + 1).forEach(b => {
+    const k = new Set([a.kind, b.kind]);
+    if (k.has("class") && [...k].every(x => x === "class" || x === "exam")) return;
+    if (m(a.start) < m(b.end) && m(b.start) < m(a.end)) { out.add(a.id); out.add(b.id); }
+  }));
+  return out;
+}
+const CLASH_MARK = `<i class="clash-mark" aria-hidden="true">!</i>`;
+function eventRow(e, day, {tools = false, clash = false} = {}) {
+  const k = (e.kind === "class" ? "k-class" : e.kind === "exam" ? "k-exam" : "k-event") + (clash ? " clash" : "");
   const pending = (S.pending_reschedules || []).includes(e.id);
   const movable = tools && e.kind === "event" && (pending || (e.date >= S.today && (e.participants || []).length));
   const prep = tools && S.goals.find(g => g.exam_event_id === e.id);
   return `<li class="evt ${k}"><span class="tm">${e.time_pending ? "時間待補" : e.all_day ? "全天" : `${e.start}–${e.end}`}</span>
-    <span class="tx">${esc(e.title)} <span class="chip k">${S.kinds[e.kind]}</span>${evtMeta(e)}</span>
+    <span class="tx">${esc(e.title)} <span class="chip k">${S.kinds[e.kind]}</span>${clash ? ` <span class="chip lv-error">撞期</span>` : ""}${evtMeta(e)}</span>
     ${tools ? `<span class="acts">${movable ? `<button class="btn sm purple" type="button" data-co="${e.id}" ${pending ? `aria-label="改期協調（已經有改期單，點開可看大家選的時段）" title="已經有改期單"` : ""}>改期協調${pending ? `<span class="co-dot" aria-hidden="true"></span>` : ""}</button>` : ""}
       ${prep ? `<button class="btn sm" type="button" data-editgoal="${prep.id}">準備計畫</button>` : ""}
       <button class="btn icon sm" type="button" data-editevent="${e.id}" aria-label="編輯 ${esc(e.title)}">✎</button></span>` : ""}</li>`;
@@ -1814,12 +1828,14 @@ function renderGoals() {
     const blocks = stages.length ? stages.map(st => {
       const mine = slots.filter(s => s.stage === st.title);
       const live = mine.filter(s => !isMissed(s));  // 扣掉過去沒做到的
+      // 打勾讀完，或分到的時段全都回報「已完成」：兩種都收成一行「✓ 階段 · 已讀完」，不再列時段
+      const finished = st.done || (mine.length > 0 && mine.every(s => s.status === "done"));
       // 只有今天有這個階段還沒做的時段，才標「今天」
-      const now = !g.done && !st.done && live.some(s => s.date === S.today && s.status === "planned");
-      const note = st.done ? "已讀完" : now ? "今天" : live.length ? "" : "還沒排到時段";
-      return `<li class="goal-stage ${st.done ? "done" : ""} ${now ? "now" : ""}">
-        <div class="goal-stage-h"><b>${st.done ? "✓ " : ""}${esc(st.title)}</b><small>${fmtH(live.length ? live.reduce((a, s) => a + hrs(s), 0) : st.hours)}${note ? ` · ${note}` : ""}</small></div>
-        ${mine.length ? `<ul class="goal-schedule">${mine.map(slotLi).join("")}</ul>` : ""}</li>`;
+      const now = !g.done && !finished && live.some(s => s.date === S.today && s.status === "planned");
+      const note = finished ? "已讀完" : now ? "今天" : live.length ? "" : "還沒排到時段";
+      return `<li class="goal-stage ${finished ? "done" : ""} ${now ? "now" : ""}">
+        <div class="goal-stage-h"><b>${finished ? "✓ " : ""}${esc(st.title)}</b><small>${fmtH(live.length ? live.reduce((a, s) => a + hrs(s), 0) : st.hours)}${note ? ` · ${note}` : ""}</small></div>
+        ${mine.length && !finished ? `<ul class="goal-schedule">${mine.map(slotLi).join("")}</ul>` : ""}</li>`;
     }).join("") + (others.length ? `<li class="goal-stage"><div class="goal-stage-h"><b>其他時段</b></div>
         <ul class="goal-schedule">${others.map(slotLi).join("")}</ul></li>` : "")
       : slots.map(slotLi).join("");
@@ -1996,9 +2012,9 @@ function renderCal(bounce = true) {
       const cls = ["day", wd === 0 || wd === 6 ? "weekend" : "", day === S.today ? "today" : "", day === selected ? "sel" : "",
         S.settings.blocked_dates.includes(day) ? "blocked" : "", day < S.today ? "past" : "", bounce ? "bounce" : ""].join(" ");
       html += `<button type="button" class="${cls}" style="--i:${i}" data-day="${day}" aria-pressed="${day === selected}"
-          aria-label="${day} 星期${WD[wd]}，${evs.length} 個行程、${ss.length} 段讀書">
+          aria-label="${day} 星期${WD[wd]}，${evs.length} 個行程、${ss.length} 段讀書${clashIds(day).size ? "，有撞期" : ""}">
         <span class="wd">${day === S.today ? "今天" : WD[wd]}</span><b class="dn">${D(day).getDate()}</b>
-        <span class="marks">${evs.filter(e => e.kind !== "class").map(e => `<i class="dotk ${e.kind === "exam" ? "sq" : ""}" style="--kd:${e.kind === "exam" ? "var(--lilac-d)" : "var(--rose-d)"}"></i>`).join("")}${duesOn(day).length ? `<i class="flag"></i>` : ""}</span>
+        <span class="marks">${clashIds(day).size ? CLASH_MARK : ""}${evs.filter(e => e.kind !== "class").map(e => `<i class="dotk ${e.kind === "exam" ? "sq" : ""}" style="--kd:${e.kind === "exam" ? "var(--lilac-d)" : "var(--rose-d)"}"></i>`).join("")}${duesOn(day).length ? `<i class="flag"></i>` : ""}</span>
         <span class="blooms">${blooms}</span>${plan ? `<small style="font-size:.66rem">${fmtH(plan)}</small>` : ""}
       </button>`;
     }
@@ -2011,7 +2027,7 @@ function renderCal(bounce = true) {
     for (let i = 0; i < 42; i++) {
       const day = add(start, i), ss = sessionsOn(day), evs = eventsOn(day).filter(e => e.kind !== "class");
       if (i >= 35 && +day.slice(5, 7) !== month) break;
-      const ic = ss.filter(s => s.status === "done").map(s => MINI(toneFill(s.goal_id))).join("")
+      const ic = (clashIds(day).size ? CLASH_MARK : "") + ss.filter(s => s.status === "done").map(s => MINI(toneFill(s.goal_id))).join("")
         + ss.filter(s => s.status !== "done").map(s => `<i class="dotk ${tone(s.goal_id)}"></i>`).join("")
         + evs.map(e => `<i class="dotk ${e.kind === "exam" ? "sq" : ""}" style="--kd:${e.kind === "exam" ? "var(--lilac-d)" : "var(--rose-d)"}"></i>`).join("")
         + (duesOn(day).length ? `<i class="flag"></i>` : "");
@@ -2028,9 +2044,9 @@ function renderCal(bounce = true) {
 }
 function renderDetail(bounce = true) {
   const day = selected, ss = sessionsOn(day), evs = eventsOn(day), dues = duesOn(day);
-  const isPast = day < S.today, isToday = day === S.today;
+  const isPast = day < S.today, isToday = day === S.today, clash = clashIds(day);
   const rows = [
-    ...evs.map(e => ({t: e.start, html: eventRow(e, day, {tools: true})})),
+    ...evs.map(e => ({t: e.start, html: eventRow(e, day, {tools: true, clash: clash.has(e.id)})})),
     ...ss.filter(s => !MAKEUP?.preview.placements.some(p => p.to.id === s.id)).map(s =>
       ({t: s.start, html: sessRow(s, {check: !MAKEUP && (isToday || (isPast && s.status === "done"))})})),
     ...dues.map(g => ({t: g.due_time || "", html: `<li class="evt" style="--kd:var(--rose-d)"><span class="tm">${g.due_time ? `${esc(g.due_time)} 截止` : "截止"}</span><span class="tx">${esc(g.title)}</span></li>`})),
@@ -2041,7 +2057,7 @@ function renderDetail(bounce = true) {
     `<div class="makeup-ghost" role="status"><b>待確認補排 · ${esc(p.goal)}</b><br>${p.to.start}–${p.to.end}（${p.minutes} 分鐘）<br><small>從 ${mdw(p.from.date)} 移過來，尚未儲存</small></div>`).join("") || "";
   $("#detail").innerHTML = `<div class="${bounce ? "bounce" : ""}">
     <div class="dhd">${ss.some(s => s.status === "done") ? BLOOM() : rows.length ? BUD() : EMPTY()}
-      <div style="flex:1;min-width:0"><b>${mdw(day)}</b><br><small>${S.settings.blocked_dates.includes(day) ? "不能讀書的日子" : `讀書 ${fmtH(planned)} · ${evs.length} 個行程`}</small></div></div>
+      <div style="flex:1;min-width:0"><b>${mdw(day)}</b><br><small>${S.settings.blocked_dates.includes(day) ? "不能讀書的日子" : `讀書 ${fmtH(planned)} · ${evs.length} 個行程`}${clash.size ? ` · <b style="color:var(--rose-dd)">有行程撞期</b>` : ""}</small></div></div>
     ${previewRows}${repeats}${rows.length ? `<ul class="list">${rows.join("")}</ul>` : !previewRows ? `<div class="soft">這天留白，給自己一點喘息。</div>` : ""}</div>`;
 }
 
