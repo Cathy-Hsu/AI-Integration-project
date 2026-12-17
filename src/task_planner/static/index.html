@@ -166,7 +166,8 @@ form.stack{display:flex;flex-direction:column;gap:12px}
 .day.past{opacity:.55}
 .day .x{font-size:.68rem;color:var(--rose-dd)}
 .marks{display:flex;gap:3px;align-items:center;justify-content:center;min-height:15px;font-size:.68rem;color:var(--ink-soft)}
-.flag{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rose-d);box-shadow:0 0 0 2px var(--rose)}
+/* 截止日：跟行程點同大小的空心圈，和實心的活動點區分 */
+.flag{display:inline-block;width:6px;height:6px;border-radius:50%;background:transparent;border:1.5px solid var(--rose-dd);box-sizing:border-box}
 .cap{display:block;height:5px;border-radius:999px;background:var(--line-c);overflow:hidden}
 .day .cap{width:70%}
 .cap i{display:block;height:100%;border-radius:999px;background:var(--sage-d)}
@@ -616,6 +617,7 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       <div class="legend">
         <span><i class="dotk" style="--kd:var(--lilac-d)"></i>考試</span>
         <span><i class="dotk" style="--kd:var(--rose-d)"></i>活動</span>
+        <span><i class="flag"></i>截止</span>
         <span id="bloomLegend"></span>
         <button class="btn sm yellow" id="thisW" type="button">回到今天</button>
       </div>
