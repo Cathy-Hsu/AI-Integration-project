@@ -157,6 +157,8 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
         e["time_pending"] = True
     elif buffer:
         e["buffer_minutes"] = buffer
+    if kind == "event" and raw.get("in_class") is True:
+        e["in_class"] = True  # 在課堂上進行（例如上課報告），跟課重疊不算撞期
     repeat = raw.get("repeat") or "none"
     if repeat not in ("none", "weekly"):
         raise ValueError("repeat 必須是 none 或 weekly。")
@@ -177,10 +179,11 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
 def add_event(data: dict, title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
               priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0,
-              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "") -> str:
+              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "", in_class: bool = False) -> str:
     e = build_event(data, {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
                            "place": place, "participants": participants or [], "priority": priority, "notes": notes,
-                           "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending})
+                           "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending,
+                           "in_class": in_class})
     if kind == "exam" and "date" in e and any(
         old["kind"] == "exam" and old.get("date") == e["date"] and old["title"] == e["title"]
         and (old.get("time_pending") or e.get("time_pending") or old["start"] == e["start"])
@@ -241,14 +244,15 @@ def update_event(data: dict, event_id: str, title: str | None = None, kind: str 
                  weekday: int | None = None, place: str | None = None, participants: list[str] | None = None,
                  priority: str | None = None, notes: str | None = None, repeat: str | None = None,
                  buffer_minutes: int | None = None, time_pending: bool | None = None,
-                 prep_hours: str = "", link_goal_id: str = "") -> str:
+                 prep_hours: str = "", link_goal_id: str = "", in_class: bool | None = None) -> str:
     e = find_event(data, event_id)
     if e.get("block_range_id"):
         raise ValueError("請到「什麼時候可以讀書」修改這段不能讀書的日期與行程名稱。")
     raw = {**e}
     for k, v in {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
                  "place": place, "participants": participants, "priority": priority, "notes": notes,
-                 "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending}.items():
+                 "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending,
+                 "in_class": in_class}.items():
         if v is not None:
             raw[k] = v
     if time_pending is None and (start and end or kind is not None and kind != "exam"):
@@ -1142,7 +1146,7 @@ def _import_clashes(data: dict, e: dict) -> list[str]:
     s, t = core.minutes(e["start"]), core.minutes(e["end"])
     out = []
     for x in data["events"]:
-        if x.get("time_pending") or {x["kind"], e["kind"]} in ({"class"}, {"class", "exam"}):
+        if x.get("time_pending") or core.overlaps_ok(x, e):
             continue
         same_day = core.occurs_on(x, core.parse_date(e["date"])) if e.get("date") else x.get("weekday") == e.get("weekday")
         if same_day and core.minutes(x["start"]) < t and s < core.minutes(x["end"]):

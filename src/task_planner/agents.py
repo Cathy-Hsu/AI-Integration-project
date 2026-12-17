@@ -181,8 +181,8 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 got = got or "none"
             if k == "buffer_minutes":
                 got = got or 0
-            if k == "time_pending":
-                got = bool(got)
+            if k in ("time_pending", "in_class"):
+                got, want = bool(got), bool(want)
             if got != want and not (k == "participants" and sorted(got or []) == sorted(want or [])):
                 wrong.append(k)
         if tool == "update_event" and not _exam_link_matches(now, args, after):

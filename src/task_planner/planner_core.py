@@ -1237,14 +1237,22 @@ def _issue(level: str, category: str, ref: str | None, message: str, **extra: An
     return {"level": level, "category": category, "ref": ref, "message": message, **extra}
 
 
+def overlaps_ok(a: dict, b: dict) -> bool:
+    """這兩個行程時間重疊也不算撞期：課表本身的重疊、考試排在上課時間（通常就是取代那堂課）、
+    標成「在課堂上進行」的活動（例如上課時要報告）跟課重疊。"""
+    kinds = {a["kind"], b["kind"]}
+    if kinds == {"class"} or kinds == {"class", "exam"}:
+        return True
+    return "class" in kinds and (a.get("in_class") or b.get("in_class"))
+
+
 def overlapping_events(data: dict, d: date) -> list[tuple[dict, dict]]:
     evs = [e for e in events_on(data["events"], d) if not e.get("time_pending")]
     pairs = []
     for i, a in enumerate(evs):
         for b in evs[i + 1:]:
-            kinds = {a["kind"], b["kind"]}
-            if kinds == {"class"} or kinds == {"class", "exam"}:
-                continue  # 課表本身的重疊不算；考試排在上課時間通常就是取代那堂課
+            if overlaps_ok(a, b):
+                continue
             if minutes(a["start"]) < minutes(b["end"]) and minutes(b["start"]) < minutes(a["end"]):
                 pairs.append((a, b))
     return pairs

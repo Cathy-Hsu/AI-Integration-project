@@ -843,6 +843,7 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
         <input class="inp" type="number" name="buffer_minutes" min="0" max="180" value="0" inputmode="numeric">
         <small>可留給寫日誌、通勤或休息。Bloomly 自動排程時會避開這段時間。</small>
       </label>
+      <label class="check" data-event><input type="checkbox" name="in_class">在課堂上進行（例如上課報告），跟課重疊不算撞期</label>
       <label class="field" data-event>重要程度（撞期時用來決定誰該讓）<select name="priority"><option value="normal">一般</option><option value="high">重要</option><option value="low">可延後</option></select></label>
       <div class="field" data-event>一起參加的人（只要名字，撞期時人多的比較難改）<div id="eventPeople"></div></div>
       <div class="checkbox-panel" id="eventCheck" role="status" hidden></div>
@@ -1628,17 +1629,18 @@ function sessRow(s, {check = true, report = false} = {}) {
 }
 /* 行程的小字：地點、一起的人放一行；「行程後保留」只是排程時不塞別的事，放最下面淡淡一行 */
 function evtMeta(e) {
-  const info = [e.place ? esc(e.place) : "", (e.participants || []).length ? `👥 ${esc(e.participants.join("、"))}` : ""].filter(Boolean);
+  const info = [e.in_class ? "課堂上" : "", e.place ? esc(e.place) : "", (e.participants || []).length ? `👥 ${esc(e.participants.join("、"))}` : ""].filter(Boolean);
   return `${info.length ? `<small class="evt-meta">${info.join(" · ")}</small>` : ""}${e.buffer_minutes
     ? `<small class="evt-buffer">結束後空 ${e.buffer_minutes} 分鐘，不排別的事</small>` : ""}`;
 }
-/* 這天互相撞期的行程 id；規則跟後端 overlapping_events 一樣（課跟課、課跟考試不算，時間待補的不算） */
+/* 這天互相撞期的行程 id；規則跟後端 overlaps_ok 一樣（課跟課、課跟考試、課跟「在課堂上進行」的活動不算，時間待補的不算） */
 function clashIds(day) {
   const m = t => +t.slice(0, 2) * 60 + +t.slice(3, 5);
   const evs = eventsOn(day).filter(e => !e.time_pending && e.start && e.end), out = new Set();
   evs.forEach((a, i) => evs.slice(i + 1).forEach(b => {
     const k = new Set([a.kind, b.kind]);
     if (k.has("class") && [...k].every(x => x === "class" || x === "exam")) return;
+    if (k.has("class") && (a.in_class || b.in_class)) return;
     if (m(a.start) < m(b.end) && m(b.start) < m(a.end)) { out.add(a.id); out.add(b.id); }
   }));
   return out;
@@ -2297,6 +2299,7 @@ function openEvent(id = null) {
   editingEvent = id;
   f.reset();
   f.time_pending.checked = !!e?.time_pending;
+  f.in_class.checked = !!e?.in_class;
   $("#eventPrep").innerHTML = examPrepFields(id || "");
   $("#eventH").innerHTML = `<span class="orn">${ORN()}</span>${e ? "編輯行程" : "新增行程"}`;
   f.querySelectorAll("[name=kind]").forEach(r => r.checked = r.value === (e?.kind || "event"));
@@ -2823,7 +2826,7 @@ async function clearChatHistory() {
 document.addEventListener("click", async e => {
   const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-didit],[data-skip],[data-opt],[data-makeupgoal]," +
     "[data-editgoal],[data-delgoal],[data-newgoal],[data-newevent],[data-editevent],[data-delevent],[data-import],[data-sug]," +
-    "[data-co],[data-approve],[data-reject],[data-copy-line],[data-share-line],[data-addname],[data-unnote],[data-useslot],[data-saveanyway],[data-thenmove]," +
+    "[data-co],[data-approve],[data-reject],[data-copy-line],[data-share-line],[data-addname],[data-unnote],[data-useslot],[data-saveanyway],[data-thenmove],[data-inclass]," +
     "[data-ci],[data-cichoice],[data-cicancel],[data-repeatmakeup],[data-chgshow],[data-chgok],[data-report],[data-repkind]," +
     "[data-conflict-edit],[data-calendar-date],[data-mkconfirm],[data-mkcancel],[data-mkpreview],[data-availability]");
   if (!b) return;
@@ -2924,6 +2927,11 @@ document.addEventListener("click", async e => {
     f.date.value = dt; f.start.value = st; f.end.value = et; checkedKey = previewKey = null;
     $("#eventCheck").textContent = `已選 ${slotTxt({date: dt, start_time: st, end_time: et})}。儲存後才會更新行事曆。`;
     f.querySelector('[type="submit"]').focus();
+  }
+  else if (d.inclass) {  // 勾起「在課堂上進行」再重新檢查一次（跟課不算撞期了，跟其他活動撞到還是會提醒）
+    const f = $("#eventForm");
+    f.in_class.checked = true;
+    f.requestSubmit();
   }
   else if (d.saveanyway || d.thenmove) {
     const f = $("#eventForm"), args = eventFormValues(f);
@@ -3117,7 +3125,7 @@ function eventFormValues(f) {
     buffer_minutes: Number(f.buffer_minutes.value)};
   if (kind !== "class") args.repeat = f.repeat.value;
   if (kind === "class" || f.repeat.value === "weekly") args.weekday = +f.weekday.value; else args.date = f.date.value;
-  if (kind === "event") Object.assign(args, {priority: f.priority.value, participants: picked("#eventPeople")});
+  if (kind === "event") Object.assign(args, {priority: f.priority.value, participants: picked("#eventPeople"), in_class: f.in_class.checked});
   if (kind === "exam") {
     Object.assign(args, examPrepArgs(f), {time_pending: f.time_pending.checked});
     if (args.time_pending) Object.assign(args, {start: "", end: "", buffer_minutes: 0});
@@ -3182,7 +3190,11 @@ function drawCheck(c, title) {
   const slots = c.slots.length ? `<small>「${esc(title)}」可改到：</small><div class="acts" style="justify-content:flex-start;flex-wrap:wrap">${
       c.slots.map(sl => `<button class="btn sm yellow" type="button" data-useslot="${sl.date}|${sl.start_time}|${sl.end_time}">${slotTxt(sl)}</button>`).join("")}</div>` : "";
   const moved = movesNote(c);
-  box.innerHTML = `<ul class="log">${items}</ul>${slots}${moved}
+  // 撞到的是課、而且這是活動：多半是上課要報告，給一顆按鈕直接標成「在課堂上進行」
+  const f = $("#eventForm"), isEvent = f.querySelector("[name=kind]:checked").value === "event";
+  const inClass = isEvent && c.conflicts.some(x => x.event.kind === "class")
+    ? `<div class="acts" style="justify-content:flex-start"><button class="btn sm purple" type="button" data-inclass="true">這是課堂上的報告／活動，不算撞期</button></div>` : "";
+  box.innerHTML = `<ul class="log">${items}</ul>${inClass}${slots}${moved}
     <div class="acts" style="justify-content:flex-start"><button class="btn sm" type="button" data-saveanyway="true">先儲存，保留撞期提醒</button></div>`;
   box.hidden = false;
   box.scrollIntoView({block: "nearest", behavior: motionReduced() ? "auto" : "smooth"});

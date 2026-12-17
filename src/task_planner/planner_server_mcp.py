@@ -471,15 +471,16 @@ def search_notes(query: str) -> str:
 def add_event(title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
               priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0,
-              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "") -> str:
+              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "", in_class: bool = False) -> str:
     """在行事曆加入固定行程。kind：class（每週的課，用 weekday 0＝週一…6＝週日）、exam（考試）、event（活動，
     participants 填一起參加的人的名字，例如 ["阿哲", "小美"]）。一次性的行程用 date（YYYY-MM-DD）。start/end 是 HH:MM。
     每週固定活動可用 kind=event、repeat=weekly 與 weekday，無需填 date。
-    buffer_minutes 可保留行程後的空檔（0–180 分鐘）。"""
+    buffer_minutes 可保留行程後的空檔（0–180 分鐘）。
+    in_class=true：活動是在某堂課上進行（例如上課報告），跟課重疊不算撞期。"""
     return write("add_event", args_of(title=title, kind=kind, date=date, start=start, end=end, weekday=weekday,
                                       place=place, participants=participants, priority=priority, notes=notes, repeat=repeat,
                                       buffer_minutes=buffer_minutes, time_pending=time_pending,
-                                      prep_hours=prep_hours, link_goal_id=link_goal_id))
+                                      prep_hours=prep_hours, link_goal_id=link_goal_id, in_class=in_class))
 
 
 @mcp.tool()
@@ -493,12 +494,15 @@ def update_event(event_id: str, title: str | None = None, kind: str | None = Non
                  start: str | None = None, end: str | None = None, weekday: int | None = None,
                  place: str | None = None, participants: list[str] | None = None, priority: str | None = None,
                  notes: str | None = None, repeat: str | None = None, buffer_minutes: int | None = None,
-                 time_pending: bool | None = None, prep_hours: str = "", link_goal_id: str = "") -> str:
-    """修改行事曆行程（例如改期：date、start、end），buffer_minutes=0 清除行程後保留時間。"""
+                 time_pending: bool | None = None, prep_hours: str = "", link_goal_id: str = "",
+                 in_class: bool | None = None) -> str:
+    """修改行事曆行程（例如改期：date、start、end），buffer_minutes=0 清除行程後保留時間；
+    in_class=true 表示這個活動在課堂上進行，跟課重疊不算撞期。"""
     return write("update_event", args_of(event_id=event_id, title=title, kind=kind, date=date, start=start, end=end,
                                          weekday=weekday, place=place, participants=participants,
                                          priority=priority, notes=notes, repeat=repeat, buffer_minutes=buffer_minutes,
-                                         time_pending=time_pending, prep_hours=prep_hours, link_goal_id=link_goal_id))
+                                         time_pending=time_pending, prep_hours=prep_hours, link_goal_id=link_goal_id,
+                                         in_class=in_class))
 
 
 @mcp.tool()

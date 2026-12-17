@@ -366,6 +366,35 @@ class PolicyTest(unittest.TestCase):
                        ev("x", "統計期中考", kind="exam", date_=day(7), start="10:10", end="12:00")]
         self.assertFalse([i for i in ops.analyse(d) if i["category"] == "conflict"])
 
+    def test_in_class_presentation_is_not_conflict_with_class(self):
+        """上課要報告：標成在課堂上進行的活動，跟課重疊不算撞期；沒標就照樣算。"""
+        d = blank()
+        ops.apply(d, "add_event", {"title": "計概", "kind": "class", "weekday": TODAY.weekday(),
+                                   "start": "10:10", "end": "12:00"})
+        args = {"title": "計概報告", "kind": "event", "date": day(7), "start": "10:30", "end": "11:00"}
+        self.assertTrue(ops.check_event(d, args)["conflicts"])
+        self.assertFalse(ops.check_event(d, {**args, "in_class": True})["conflicts"])
+        ops.apply(d, "add_event", {**args, "in_class": True})
+        self.assertTrue(d["events"][-1]["in_class"])
+        self.assertFalse([i for i in ops.analyse(d) if i["category"] == "conflict"])
+
+    def test_in_class_still_conflicts_with_other_events(self):
+        d = blank()
+        ops.apply(d, "add_event", {"title": "計概報告", "kind": "event", "date": day(7), "start": "10:30",
+                                   "end": "11:00", "in_class": True})
+        c = ops.check_event(d, {"title": "牙醫", "kind": "event", "date": day(7), "start": "10:00", "end": "11:00"})
+        self.assertEqual([x["event"]["title"] for x in c["conflicts"]], ["計概報告"])
+
+    def test_in_class_cleared_on_update(self):
+        d = blank()
+        ops.apply(d, "add_event", {"title": "報告", "kind": "event", "date": day(7), "start": "10:30",
+                                   "end": "11:00", "in_class": True})
+        eid = d["events"][-1]["id"]
+        before = copy.deepcopy(d)
+        ops.apply(d, "update_event", {"event_id": eid, "in_class": False})
+        self.assertNotIn("in_class", d["events"][-1])
+        self.assertTrue(agents.verify_write("update_event", {"event_id": eid, "in_class": False}, before, d)[0])
+
 
 # ---------- 空檔、試算、改期 ----------
 
