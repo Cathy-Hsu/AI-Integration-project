@@ -1306,6 +1306,11 @@ async def lifespan(app: Starlette):
     env = server_env()
     warnings: list[str] = []
     app.state.cloud = cloud.enabled()
+    if os.getenv("RENDER") == "true" and not app.state.cloud:
+        raise RuntimeError(
+            "Render 需要啟用雲端模式。請設定 SUPABASE_URL、SUPABASE_PUBLISHABLE_KEY、"
+            "SUPABASE_SECRET_KEY，並確認 BLOOMLY_MODE 未設為 local。"
+        )
     async with contextlib.AsyncExitStack() as stack:
         clients: dict[str, Client] = {}
         # 雲端模式：這裡只開共用的 group server；planner server 等使用者登入後才各自開（HostPool）

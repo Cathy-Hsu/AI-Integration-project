@@ -63,6 +63,15 @@ python src\task_planner\planner_web.py      # System 2（MCP）：http://127.0.0
 python src\task_planner_s1\s1_web.py        # System 1（對照組）：http://127.0.0.1:8001
 ```
 
+## 部署到 Render Free
+
+1. 若 Supabase 還沒初始化，在 Supabase SQL Editor 執行 [`supabase_schema.sql`](src/task_planner/supabase_schema.sql)。Render 上的 Bloomly 需要 Supabase 登入，才能讓每個帳號使用自己的資料。
+2. 把含有 [`render.yaml`](render.yaml) 的分支推到 GitHub。在 [Render Dashboard](https://dashboard.render.com/) 選 **New → Blueprint**，連結這個 repo 和分支。確認預覽只建立 `bloomly` 這個 **Free** Web Service。如果帳號出現信用卡驗證畫面，可先停止建立流程。
+3. 在 Render 填入 `SUPABASE_URL`、`SUPABASE_PUBLISHABLE_KEY`、`SUPABASE_SECRET_KEY`，以及 AI 功能用的 `CLOUDFLARE_ACCOUNT_ID` 和 `CLOUDFLARE_API_TOKEN`。如有需要，可在服務的 **Environment** 加入 `ADMIN_EMAILS` 和 `ATP_API_KEY`。金鑰只填在 Render 的環境變數，請勿提交 `.env`。
+4. 部署成功後，開啟 Render 提供的 HTTPS 網址，測試登入、儲存一筆行程和 AI 對話。免費服務約 15 分鐘無流量會休眠，首次喚醒約需一分鐘。 [Render 免費方案](https://render.com/docs/free)
+
+Blueprint 使用新加坡區域、Python 3.12 和台北時區。為了配合免費方案的記憶體，使用者的 Planner MCP 程序池預設保留 3 個程序，其他使用者再次操作時會按需啟動。
+
 ## 組員分工貢獻表
 
 | 成員 | 負責內容 | 主要檔案 | 貢獻比例 |

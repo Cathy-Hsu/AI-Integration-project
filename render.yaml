@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: bloomly
+    runtime: python
+    plan: free
+    region: singapore
+    buildCommand: python -m pip install -r requirements-app.txt
+    startCommand: python src/task_planner/planner_web.py
+    healthCheckPath: /
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.16"
+      - key: PLANNER_HOST
+        value: "0.0.0.0"
+      - key: TZ
+        value: Asia/Taipei
+      - key: MAX_ACTIVE_USERS
+        value: "3"
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: SUPABASE_SECRET_KEY
+        sync: false
+      - key: CLOUDFLARE_ACCOUNT_ID
+        sync: false
+      - key: CLOUDFLARE_API_TOKEN
+        sync: false
