@@ -139,6 +139,9 @@ class MakeupTest(unittest.TestCase):
 
     def test_finished_stage_only_records_progress_without_makeup(self):
         data = fixture()
+        ops.apply(data, "set_goal_stages", {"goal_id": data["goals"][0]["id"], "stages": [
+            {"title": "準備", "hours": 2}, {"title": "練習", "hours": 2},
+        ]})
         source = ops.find_session(data, "past")
         source["stage"] = data["goals"][0]["stages"][0]["title"]
         args = {"session_id": "past", "status": "partial", "minutes": 45, "stage_done": True}

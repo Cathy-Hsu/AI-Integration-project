@@ -17,6 +17,7 @@ Without Cloudflare credentials the app still works with built-in stage templates
 import hashlib
 import asyncio
 import contextlib
+from contextvars import ContextVar
 import json
 import os
 import re
@@ -34,6 +35,7 @@ from mcp.types import TextContent
 from openai import APIConnectionError, APITimeoutError, AsyncOpenAI, InternalServerError, RateLimitError
 from starlette.applications import Starlette
 from starlette.middleware import Middleware
+from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse
 from starlette.routing import Route
@@ -45,6 +47,21 @@ import planner_core as core
 import quick_add
 import schedule_memory
 from security import BudgetExceeded, LlmBudget, RequestGuard
+
+request_providers: ContextVar[list[str] | None] = ContextVar("request_providers", default=None)
+
+
+class AiProviderHeaders(BaseHTTPMiddleware):
+    async def dispatch(self, request, call_next):
+        providers: list[str] = []
+        token = request_providers.set(providers)
+        try:
+            response = await call_next(request)
+            if providers:
+                response.headers["X-Bloomly-AI-Providers"] = ",".join(providers)
+            return response
+        finally:
+            request_providers.reset(token)
 
 ROOT = Path(__file__).resolve().parent
 # 啟動時一起載入頁面，避免舊服務在更新途中送出需要新版 API 的介面。
@@ -120,6 +137,7 @@ class PlannerHost:
                  chat_store: chat_log.ChatLog | None = None):
         self.clients = clients
         self.backup = backup
+        self.last_provider = None
         self.primary = llm
         self.primary_off_until = 0.0  # Cloudflare 每日額度用完後，到重置前都直接走備援
         self.llm = llm or backup  # 只要有任一個可用，AI 功能就開著
@@ -228,6 +246,11 @@ class PlannerHost:
         delay = 1.0
         for attempt in range(3):
             day = self.budget.check()
+            provider = "cloudflare" if client is self.primary else "atp"
+            self.last_provider = provider
+            providers = request_providers.get()
+            if providers is not None and (not providers or providers[-1] != provider):
+                providers.append(provider)
             try:
                 completion = await asyncio.wait_for(client.chat.completions.create(model=model, **kwargs), timeout=60.0)
                 used = self.budget.charge(completion, prompt_chars, day=day)
@@ -318,7 +341,7 @@ class PlannerHost:
         item = {"id": pid, "request_id": rid, "tool": tool, "args": args, "created": time.time(),
                 "summary": summary, "audit": sim}
         offer = quick_add.prep_offer(tool, args)
-        if offer:
+        if offer and args.get("kind") != "exam":
             item["prep"] = offer  # Demo、考試這類行程：卡片上順便問要不要排準備時間（不用 AI）
         self.pending[pid] = item
         self.audit.record(rid, "Auditor", "simulate_change", sim["verdict"],
@@ -407,8 +430,10 @@ class PlannerHost:
             self.chat_history.extend([{"role": "user", "content": message[:1000]}, {"role": "assistant", "content": reply}])
             self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
             return {"reply": reply, "trace": [], "pending": [], "request_id": rid}
-        event = schedule_memory.parse_dated_event(message, core.parse_date(today))
-        if event and not agents.NEGATED.search(message) and not quick_add.QuickAddParser.many(schedule_memory.normalize(message)):
+        normalized = schedule_memory.normalize(message)
+        exam_with_prep = quick_add.EXAM_STATEMENT.search(normalized) and quick_add.GOAL_EFFORT.search(normalized)
+        event = None if exam_with_prep else schedule_memory.parse_dated_event(message, core.parse_date(today))
+        if event and not agents.NEGATED.search(message) and not quick_add.QuickAddParser.many(normalized):
             if quick_add.EXAM.search(event["title"]) and not quick_add.PREP.search(event["title"]):
                 event["kind"] = "exam"
             rid = agents.AuditLog.new_request_id()
@@ -1291,7 +1316,9 @@ async def usage(request: Request) -> JSONResponse:
         used = h.usage.totals(h.user_id, today)[0] if h.usage and h.user_id else \
             (h.user_calls if h.user_day == today else 0)
         mine = {"my_calls": used, "my_limit": h.user_limit}
-    return JSONResponse({"ai": h.llm is not None, **h.budget.snapshot(), **mine})
+    preferred = "cloudflare" if h.primary and (not h.backup or time.time() >= h.primary_off_until) else "atp" if h.backup else None
+    return JSONResponse({"ai": h.llm is not None, "provider": preferred, "last_provider": h.last_provider,
+                         **h.budget.snapshot(), **mine})
 
 
 async def policy(request: Request) -> JSONResponse:
@@ -1380,7 +1407,8 @@ app = Starlette(routes=[
     Route("/api/policy", protected(policy)),
     Route("/api/report", protected(report), methods=["POST"]),
     Route("/api/usage", protected(usage)),
-], lifespan=lifespan, middleware=[Middleware(RequestGuard, on_block=lambda path, msg: _blocked(path, msg))])
+], lifespan=lifespan, middleware=[Middleware(RequestGuard, on_block=lambda path, msg: _blocked(path, msg)),
+                                 Middleware(AiProviderHeaders)])
 
 
 def _blocked(path: str, message: str) -> None:

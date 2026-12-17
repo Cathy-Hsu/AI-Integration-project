@@ -106,6 +106,31 @@ class BackupTest(unittest.TestCase):
         asyncio.run(h.llm_create(model=planner_web.VISION_MODEL, messages=[]))
         self.assertEqual(b.call_args.kwargs["model"], planner_web.BACKUP_VISION_MODEL)
 
+    def test_switch_exposes_the_providers_used_in_that_response(self):
+        from starlette.applications import Starlette
+        from starlette.middleware import Middleware
+        from starlette.responses import JSONResponse
+        from starlette.routing import Route
+        from starlette.testclient import TestClient
+
+        @asynccontextmanager
+        async def lifespan(app):
+            h, _, _ = self.make(daily_quota())
+            app.state.ai = h
+            try:
+                yield
+            finally:
+                h.budget.close()
+
+        async def call(request):
+            await request.app.state.ai.llm_create(messages=[])
+            return JSONResponse({"ok": True})
+
+        app = Starlette(routes=[Route("/", call)], middleware=[Middleware(planner_web.AiProviderHeaders)], lifespan=lifespan)
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/").headers["X-Bloomly-AI-Providers"], "cloudflare,atp")
+            self.assertEqual(client.get("/").headers["X-Bloomly-AI-Providers"], "atp")
+
     def test_cloudflare_ok_never_touches_backup(self):
         h, p, b = self.make(None)
         p.side_effect, p.return_value = None, "cf-ok"

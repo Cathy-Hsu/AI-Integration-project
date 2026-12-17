@@ -185,6 +185,23 @@ class ScopeTest(unittest.TestCase):
         self.assertTrue(g["stages"][0]["title"].startswith("讀 Ch7"))
         self.assertIn("Ch12", " ".join(s["title"] for s in g["stages"]))
         self.assertAlmostEqual(sum(s["hours"] for s in g["stages"]), g["total_hours"])
+        self.assertEqual(g["total_hours"], ops.estimate_goal(d, g["title"], g["kind"], g["scope"], g["familiarity"])["hours"])
+
+    def test_stages_follow_calendar_sessions(self):
+        """階段跟行事曆切塊一致：每段時段都標了階段、依序不倒退，階段日期就是它分到的時段日期。"""
+        d = blank()
+        ops.apply(d, "add_goal", {"title": "作業系統期末", "due": day(20), "kind": "exam", "scope": "Ch7–Ch12"})
+        g = d["goals"][0]
+        ss = sorted((s for s in d["sessions"] if s["goal_id"] == g["id"]), key=lambda s: (s["date"], s["start"]))
+        titles = [st["title"] for st in g["stages"]]
+        order = [titles.index(s["stage"]) for s in ss]
+        self.assertEqual(order, sorted(order))
+        for i, st in enumerate(g["stages"]):
+            mine = [s for s in ss if s["stage"] == st["title"]]
+            if mine:
+                self.assertEqual((st["start"], st["end"]), (mine[0]["date"], mine[-1]["date"]))
+                self.assertAlmostEqual(sum(core.session_hours(s) for s in mine), st["hours"], delta=1.0)
+        self.assertEqual(core.goal_progress(d, g, core.get_today(d["settings"]))["current_stage"], ss[0]["stage"])
 
     def test_finished_goal_recorded_for_next_estimate(self):
         d = blank(today=day(-10))

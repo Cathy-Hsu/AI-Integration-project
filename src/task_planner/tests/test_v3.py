@@ -143,6 +143,9 @@ class ReportSessionTest(unittest.TestCase):
 
     def test_stage_done_saves_hours_and_moves_on(self):
         g = self.d["goals"][0]
+        ops.apply(self.d, "set_goal_stages", {"goal_id": g["id"], "stages": [
+            {"title": "準備", "hours": 2}, {"title": "練習", "hours": 10},
+        ]})
         first = g["stages"][0]
         total = g["total_hours"]
         ops.apply(self.d, "report_session", {"session_id": self.s["id"], "status": "done", "stage_done": True})

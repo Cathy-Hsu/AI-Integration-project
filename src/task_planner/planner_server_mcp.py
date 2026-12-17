@@ -224,8 +224,11 @@ def fresh() -> None:
 def write(action: str, args: dict[str, Any]) -> str:
     with _lock:
         fresh()
-        message = guard(ops.apply, db, action, args)
-        save(db)
+        trial = copy.deepcopy(db)
+        message = guard(ops.apply, trial, action, args)
+        save(trial)
+        db.clear()
+        db.update(trial)
         logger.info("%s %s", action, sorted(args))
         errors = sum(i["level"] == "error" for i in ops.analyse(db))
         return f"{message}（已重新排讀書時段；目前 {errors} 個需要處理的問題）"
@@ -467,14 +470,16 @@ def search_notes(query: str) -> str:
 @mcp.tool()
 def add_event(title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
-              priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0) -> str:
+              priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0,
+              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "") -> str:
     """在行事曆加入固定行程。kind：class（每週的課，用 weekday 0＝週一…6＝週日）、exam（考試）、event（活動，
     participants 填一起參加的人的名字，例如 ["阿哲", "小美"]）。一次性的行程用 date（YYYY-MM-DD）。start/end 是 HH:MM。
     每週固定活動可用 kind=event、repeat=weekly 與 weekday，無需填 date。
     buffer_minutes 可保留行程後的空檔（0–180 分鐘）。"""
     return write("add_event", args_of(title=title, kind=kind, date=date, start=start, end=end, weekday=weekday,
                                       place=place, participants=participants, priority=priority, notes=notes, repeat=repeat,
-                                      buffer_minutes=buffer_minutes))
+                                      buffer_minutes=buffer_minutes, time_pending=time_pending,
+                                      prep_hours=prep_hours, link_goal_id=link_goal_id))
 
 
 @mcp.tool()
@@ -487,11 +492,13 @@ def add_events(events: list[dict[str, Any]]) -> str:
 def update_event(event_id: str, title: str | None = None, kind: str | None = None, date: str | None = None,
                  start: str | None = None, end: str | None = None, weekday: int | None = None,
                  place: str | None = None, participants: list[str] | None = None, priority: str | None = None,
-                 notes: str | None = None, repeat: str | None = None, buffer_minutes: int | None = None) -> str:
+                 notes: str | None = None, repeat: str | None = None, buffer_minutes: int | None = None,
+                 time_pending: bool | None = None, prep_hours: str = "", link_goal_id: str = "") -> str:
     """修改行事曆行程（例如改期：date、start、end），buffer_minutes=0 清除行程後保留時間。"""
     return write("update_event", args_of(event_id=event_id, title=title, kind=kind, date=date, start=start, end=end,
                                          weekday=weekday, place=place, participants=participants,
-                                         priority=priority, notes=notes, repeat=repeat, buffer_minutes=buffer_minutes))
+                                         priority=priority, notes=notes, repeat=repeat, buffer_minutes=buffer_minutes,
+                                         time_pending=time_pending, prep_hours=prep_hours, link_goal_id=link_goal_id))
 
 
 @mcp.tool()
@@ -504,28 +511,30 @@ def delete_event(event_id: str) -> str:
 def add_goal(title: str, type: str = "deadline", due: str = "", total_hours: float | None = None,
              weekly_hours: float | None = None, priority: str = "normal", notes: str = "",
              stages: list[dict[str, Any]] | None = None, kind: str = "", scope: str = "",
-             familiarity: str = "normal", days_per_week: int | None = None) -> str:
+             familiarity: str = "normal", days_per_week: int | None = None,
+             due_time: str = "", reminder_only: bool = False) -> str:
     """新增目標，系統會自動排進空檔。type="deadline"：有截止日（due）；kind 是 exam／report／other；
     scope 是範圍（例如「Ch7–Ch12」），有範圍時總時數會依使用者過去的速度估算；familiarity 是 good／normal／weak；
-    stages 可給 3～5 個階段 [{title, hours}]。type="weekly"：每週要做 weekly_hours 小時（例如運動）；
+    只有使用者明確要求分階段時才填 stages [{title, hours}]。type="weekly"：每週要做 weekly_hours 小時（例如運動）；
     選填 days_per_week（1–7）表示要分成每週幾天、每天一段（例如每天運動 30 分鐘＝weekly_hours 3.5、days_per_week 7），
     不填就只看每週總時數。"""
     return write("add_goal", args_of(title=title, type=type, due=due or None, total_hours=total_hours,
                                      weekly_hours=weekly_hours, priority=priority, notes=notes, stages=stages,
                                      kind=kind or None, scope=scope or None, familiarity=familiarity,
-                                     days_per_week=days_per_week))
+                                     days_per_week=days_per_week, due_time=due_time, reminder_only=reminder_only))
 
 
 @mcp.tool()
 def update_goal(goal_id: str, title: str | None = None, due: str | None = None, total_hours: float | None = None,
                 weekly_hours: float | None = None, priority: str | None = None, notes: str | None = None,
                 done: bool | None = None, kind: str | None = None, scope: str | None = None,
-                familiarity: str | None = None, days_per_week: int | None = None) -> str:
+                familiarity: str | None = None, days_per_week: int | None = None, due_time: str | None = None) -> str:
     """修改目標（截止日、總時數、每週時數、每週天數、優先度、種類、範圍、熟悉程度、標記完成）。
     days_per_week 只用於每週目標：1–7＝每週幾天、每天一段；0＝不限天數，只看每週總時數。"""
     return write("update_goal", args_of(goal_id=goal_id, title=title, due=due, total_hours=total_hours,
                                         weekly_hours=weekly_hours, priority=priority, notes=notes, done=done,
-                                        kind=kind, scope=scope, familiarity=familiarity, days_per_week=days_per_week))
+                                        kind=kind, scope=scope, familiarity=familiarity, days_per_week=days_per_week,
+                                        due_time=due_time))
 
 
 @mcp.tool()
@@ -536,7 +545,8 @@ def delete_goal(goal_id: str) -> str:
 
 @mcp.tool()
 def set_goal_stages(goal_id: str, stages: list[dict[str, Any]], sync_total: bool = False) -> str:
-    """重新設定目標的階段（1～5 個，[{title, hours}] 或含 start/end 日期與 done）。
+    """重新設定目標的階段（1～5 個，[{title, hours, done}]；給空陣列＝依範圍章節或範本自動分）。
+    階段日期不用給：排程會把行事曆時段依序分給各階段，階段日期就是它分到的時段。
     sync_total=True 時總時數改成各階段時數加總。"""
     return write("set_goal_stages", args_of(goal_id=goal_id, stages=stages, sync_total=sync_total or None))
 
@@ -774,7 +784,7 @@ def prompt_planner(today: str) -> str:
         "問某天或某段期間有什麼事，直接用 get_calendar（date_from、date_to 用 YYYY-MM-DD），結果已含行程細節，"
         "不需要再用 get_event；get_event 只在已經知道行程 id（例如 e3）時才用。查到足夠的資料就直接回答，不要多呼叫工具。\n"
         "2. 使用者說要準備考試或完成某件事（例如「我 3/1 要考多益」），用 add_goal 建立有截止日的目標，"
-        "並給 3～5 個階段；說每週要做多少（例如「每週運動 3 小時」）就用 type=weekly。固定時間的事才用 add_event。\n"
+        "直接排進空檔，使用者明確要求分階段時才提供 stages；說每週要做多少（例如「每週運動 3 小時」）就用 type=weekly。固定時間的事才用 add_event。\n"
         "3. 使用者提到人、時間、地點等不屬於行程或目標的事實時，用 save_note 記下。問到以前提過的事，"
         "先看筆記；查不到就說「我沒有這筆紀錄」，絕對不能編。\n"
         "使用者要求記住有明確日期或每週星期與起訖時間的事情時，這也是新增行程的要求；不能只存筆記就說已排好。"

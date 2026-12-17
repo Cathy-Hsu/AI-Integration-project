@@ -83,6 +83,14 @@ def hhmm(total: int) -> str:
     return f"{total // 60:02d}:{total % 60:02d}"
 
 
+def deadline_end(goal: dict, day: str) -> int:
+    """最晚可讀到的分鐘；舊資料預設在截止日一開始到期。"""
+    due = goal.get("due")
+    if not due or day < due:
+        return 1440
+    return minutes(goal.get("due_time") or "00:00") if day == due else 0
+
+
 def get_today(settings: dict[str, Any]) -> date:
     return parse_date(settings["today"]) if settings.get("today") else date.today()
 
@@ -166,10 +174,15 @@ def _unit_label(prefix: str, suffix: str | None, n: int) -> str:
     return f"Ch{n}"
 
 
+SCOPE_LIST_TAIL = re.compile(r"(?i)(?<![a-z])(ch(?:apter)?\s*|unit\s*|l|w)(\d+)((?:\s*[、,，]\s*\d+(?![\d章課]))+)")
+
+
 def parse_scope(text: str) -> list[str]:
     """把考試範圍讀成單元清單：「Ch1-Ch6」「第1~5章」「第三章到第七章」「L1-L10」「Unit 3, 5」，
     或用頓號／逗號分開的主題（「行程、執行緒、死結」）。讀不出來就回空清單。"""
     text = str(text or "")[:500]
+    # 「CH7、8、9、10、16」：後面只寫數字的沿用前面的 CH，展開成 CH7、CH8…
+    text = SCOPE_LIST_TAIL.sub(lambda m: "、".join(f"{m.group(1)}{n}" for n in [m.group(2), *re.findall(r"\d+", m.group(3))]), text)
     units: list[str] = []
     taken: list[tuple[int, int]] = []
     for m in UNIT_RANGE.finditer(text):
@@ -326,7 +339,7 @@ def day_busy(data: dict, d: date, exclude_event: str | None = None, include_stud
         return [(0, 24 * 60)]
     occupied = []
     for e in events_on(data["events"], d):
-        if e["id"] != exclude_event:
+        if e["id"] != exclude_event and not e.get("time_pending"):
             occupied.append((minutes(e["start"]), min(1440, minutes(e["end"]) + e.get("buffer_minutes", 0))))
     previous = d - timedelta(days=1)
     for e in data["events"]:
@@ -395,7 +408,14 @@ def propose_stages(title: str, goal_type: str, due: str | None, total_hours: flo
     total = float(total_hours or DEFAULT_TOTAL[goal_flavor(title, kind)])
     weights = sum(w for _, w in items)
     hours = [max(0.5, round_half(total * w / weights)) for _, w in items]
-    hours[-1] = max(0.5, round(total - sum(hours[:-1]), 1))
+    hours[-1] = round(total - sum(hours[:-1]), 1)
+    while hours[-1] < 0.5 and len(hours) > 1:  # 前面四捨五入多拿了：從最大的階段扣回來，加總才等於總時數
+        big = max(range(len(hours) - 1), key=lambda i: hours[i])
+        if hours[big] <= 0.5:
+            break
+        hours[big] -= 0.5
+        hours[-1] += 0.5
+    hours[-1] = max(0.5, hours[-1])
     span = (last - first).days + 1
     stages, done_h, prev_end = [], 0.0, first - timedelta(days=1)
     for (name, _), h in zip(items, hours):
@@ -423,6 +443,60 @@ def stage_for(goal: dict, iso: str) -> str | None:
     while stages[i].get("done") and i < len(stages) - 1:  # 這個階段提早做完了 → 排下一個階段的內容
         i += 1
     return stages[i]["title"]
+
+
+def align_stages(data: dict, goal: dict, today: date) -> None:
+    """讓階段跟行事曆的時段切塊一致：未來的讀書時段依先後，照各階段「還沒做完的時數」依序分給階段
+    （以時段中點落在哪個階段的時數區間為準），再用分到的時段日期更新階段的起訖日。
+    這樣每一段時段都知道要讀哪個階段，階段的日期也就是它實際排到的日子。"""
+    stages = goal.get("stages") or []
+    if not stages:
+        return
+    t_iso = today.isoformat()
+    mine = sorted((s for s in data["sessions"] if s["goal_id"] == goal["id"]), key=lambda s: (s["date"], s["start"]))
+    future = [s for s in mine if s["status"] == "planned" and s["date"] >= t_iso]
+    titles = [st["title"] for st in stages]
+    # 補排的時段（from）是補某個階段沒做到的內容，保留原本的階段，時數也先從那個階段扣
+    fixed = [s for s in future if s.get("from") and s.get("stage")]
+    free = [s for s in future if s not in fixed]
+    # 各階段還剩幾小時：階段時數扣掉已完成與補排的時數；打勾完成的階段不再分
+    bounds, acc = [], 0.0
+    for st in stages:
+        used = sum(credit(s) for s in mine if s.get("stage") == st["title"] and s["status"] in ("done", "partial")) \
+            + sum(session_hours(s) for s in fixed if s["stage"] == st["title"])
+        acc += 0.0 if st.get("done") else max(0.0, float(st.get("hours") or 0) - used)
+        bounds.append(acc)
+    open_idx = [i for i, st in enumerate(stages) if not st.get("done")] or [len(stages) - 1]
+    cursor, k, got = 0.0, 0, set()
+    for j, s in enumerate(free):
+        h = session_hours(s)
+        # 這個階段的時數用完了，或已經分到時段、剩下不到半段：換下一個階段（還沒分到時段的階段至少先拿一段）；
+        # 剩下的時段數只夠後面每個階段各一段時，也直接換，讓每個階段都排得到時段
+        while k < len(open_idx) - 1:
+            rem = bounds[open_idx[k]] - cursor
+            later = sum(1 for i in open_idx[k + 1:] if bounds[i] - bounds[i - 1] > 0.01)
+            if rem <= 0.01 or (open_idx[k] in got and (rem < h / 2 or len(free) - j <= later)):
+                k += 1
+                continue
+            break
+        s["stage"] = titles[open_idx[k]]
+        got.add(open_idx[k])
+        cursor = max(cursor, bounds[open_idx[k - 1]] if k else 0.0) + h
+    # 階段日期＝分到的時段（含已做完的）第一天到最後一天；沒分到時段的階段夾在前後階段之間，順序不會亂
+    spans: list[tuple[str, str] | None] = []
+    for st in stages:
+        days = [s["date"] for s in mine if s.get("stage") == st["title"] and s["status"] in ("planned", "done", "partial")]
+        spans.append((min(days), max(days)) if days else None)
+    prev_end = ""
+    for i, st in enumerate(stages):
+        if spans[i]:
+            st["start"], st["end"] = spans[i]
+        else:
+            nxt = next((sp[0] for sp in spans[i + 1:] if sp), None)
+            d = max(st.get("start") or prev_end, prev_end)
+            d = min(d, nxt) if nxt else d
+            st["start"] = st["end"] = d
+        prev_end = max(prev_end, st["end"])
 
 
 # ---------- 排程：把目標放進空檔 ----------
@@ -455,11 +529,12 @@ def _plan(data: dict, stable: bool) -> dict:
     today = get_today(st)
     t_iso = today.isoformat()
     goals = {g["id"]: g for g in data["goals"]}
-    active = [g for g in data["goals"] if not g.get("done")]
+    active = [g for g in data["goals"] if not g.get("done") and not g.get("reminder_only")]
     end = today + timedelta(days=WEEKLY_HORIZON_DAYS)
     for g in active:
         if g["type"] == "deadline" and g.get("due"):
-            end = max(end, parse_date(g["due"]) - timedelta(days=1))
+            due = parse_date(g["due"])
+            end = max(end, due if deadline_end(g, g["due"]) else due - timedelta(days=1))
     end = min(end, today + timedelta(days=HORIZON_DAYS))
 
     # 舊資料中，從今天或日後搬走的時段也屬於同日拆排，漏做補排的原日是過去。
@@ -475,16 +550,18 @@ def _plan(data: dict, stable: bool) -> dict:
         if not g:
             continue
         future_plan = s["status"] == "planned" and s["date"] >= t_iso
-        if future_plan and (g.get("done") or (not stable and s["date"] > t_iso and not s.get("pinned"))):
+        if future_plan and (g.get("done") or g.get("reminder_only") or (not stable and s["date"] > t_iso and not s.get("pinned"))):
             continue
         if future_plan:
             d = date.fromisoformat(s["date"])
             lo, hi = minutes(s["start"]), minutes(s["end"])
+            if (g.get("due_time") or g.get("exam_event_id")) and hi > deadline_end(g, s["date"]):
+                continue
             if any(b_lo < hi and lo < b_hi for b_lo, b_hi in day_busy(data, d, include_study_windows=True)):
                 continue  # 行程後來加在這段時間（或改期移過來）：讀書時段讓開，重新排
             if s["date"] > t_iso and not s.get("pinned"):
                 w_lo, w_hi = window(st, d)
-                late = g["type"] == "deadline" and s["date"] >= g["due"]
+                late = hi > deadline_end(g, s["date"])
                 if lo < w_lo or hi > w_hi or late or d > end:
                     continue  # 可讀書時間或截止日改了，這段已經不在範圍裡
         kept.append(s)
@@ -556,6 +633,7 @@ def _plan(data: dict, stable: bool) -> dict:
                 length = min(left, room, pref + STEP * 2)
             length = length // STEP * STEP
             lo, hi = window(st, d)
+            hi = min(hi, deadline_end(g, iso))
             if d == today and now is not None:
                 lo = max(lo, now)  # 今天只排還沒過去的時間
             if d == today:
@@ -600,6 +678,7 @@ def _plan(data: dict, stable: bool) -> dict:
         if min(capacity_minutes(st, d) - used[iso], cap_goal - goal_day[(g["id"], iso)]) < length:
             return False
         lo, hi = window(st, d)
+        hi = min(hi, deadline_end(g, iso))
         if d == today:
             lo = max(lo, today_floor, now if now is not None else lo)
         return first_fit(lo, hi, occ[iso], length) is not None
@@ -612,11 +691,12 @@ def _plan(data: dict, stable: bool) -> dict:
 
     shortfall: dict[str, float] = {}
     deadline_goals = sorted((g for g in active if g["type"] == "deadline"),
-                            key=lambda g: (g["due"], PRIORITY_RANK.get(g.get("priority", "normal"), 1)))
+                            key=lambda g: (g["due"], g.get("due_time") or "00:00", PRIORITY_RANK.get(g.get("priority", "normal"), 1)))
     weekly_goals = sorted((g for g in active if g["type"] == "weekly"),
                           key=lambda g: PRIORITY_RANK.get(g.get("priority", "normal"), 1))
     for g in deadline_goals:
-        last = min(parse_date(g["due"]) - timedelta(days=1), end)
+        due = parse_date(g["due"])
+        last = min(due if deadline_end(g, g["due"]) else due - timedelta(days=1), end)
         done_h = done_where(g["id"], lambda s: True)
         kept_h = hours_where(g["id"], lambda s: s["status"] == "planned" and s["date"] >= t_iso)
         remaining = float(g["total_hours"]) - done_h - credited_hours(g) - kept_h
@@ -676,6 +756,8 @@ def _plan(data: dict, stable: bool) -> dict:
 
     data["sessions"] = sorted(kept + new, key=lambda s: (s["date"], s["start"]))
     data["next_session"] = next_n
+    for g in deadline_goals:  # 排完再把階段對齊到實際的時段
+        align_stages(data, g, today)
     data["plan"] = {"planned_on": t_iso, "horizon_end": end.isoformat(), "shortfall": shortfall}
     return data["plan"]
 
@@ -885,7 +967,10 @@ def goal_progress(data: dict, g: dict, today: date) -> dict:
            "missed_ids": [s["id"] for s in missed], "shortfall": shortfall,
            "week": {"start": ws, "target": round(week_target, 1), "done": round(week_done, 1),
                     "missed": round(week_missed, 1)},
-           "current_stage": stage_for(g, t_iso), "finish": max(future) if future else None}
+           # 現在的階段＝下一段要讀的時段排的階段（跟行事曆一致）；沒有時段才照日期推算
+           "current_stage": next((s.get("stage") for s in sorted(ss, key=lambda s: (s["date"], s["start"]))
+                                  if s["status"] == "planned" and s["date"] >= t_iso and s.get("stage")),
+                                 None) or stage_for(g, t_iso), "finish": max(future) if future else None}
     if g["type"] == "deadline":
         total = float(g["total_hours"])
         out["total_hours"] = total
@@ -896,6 +981,8 @@ def goal_progress(data: dict, g: dict, today: date) -> dict:
             out["forecast"] = "已完成 🌸"
         elif days_left < 0:
             out["forecast"] = f"已經過了截止日（{md(g['due'])}）"
+        elif g.get("reminder_only"):
+            out["forecast"] = "只記截止"
         elif shortfall:
             out["forecast"] = f"照現在的空檔，截止前還差 {shortfall:g} 小時"
         elif out["finish"]:
@@ -1134,7 +1221,9 @@ def weekly_report(data: dict, today: date, week_start: date | None = None) -> di
     if soon or dues:
         lines += ["", "接下來兩週："]
         lines += [f"  {md(e['date'])} {e['title']}（考試）" for e in soon]
-        lines += [f"  {md(g['due'])} {g['title']} 截止" for g in dues if g["title"] not in {e["title"] for e in soon}]
+        exam_ids = {e["id"] for e in soon}
+        lines += [f"  {md(g['due'])} {g.get('due_time') or ''} {g['title']} 截止" for g in dues
+                  if g.get("exam_event_id") not in exam_ids and g["title"] not in {e["title"] for e in soon}]
     risks = [i["message"] for i in run_checks(data) if i["level"] == "error"]
     if risks:
         lines += ["", "要注意："] + [f"  ⚠ {m}" for m in risks[:4]]
@@ -1149,7 +1238,7 @@ def _issue(level: str, category: str, ref: str | None, message: str, **extra: An
 
 
 def overlapping_events(data: dict, d: date) -> list[tuple[dict, dict]]:
-    evs = events_on(data["events"], d)
+    evs = [e for e in events_on(data["events"], d) if not e.get("time_pending")]
     pairs = []
     for i, a in enumerate(evs):
         for b in evs[i + 1:]:

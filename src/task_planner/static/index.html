@@ -219,7 +219,6 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
   display:flex;flex-direction:column;gap:12px;max-height:90vh;max-height:90dvh;overflow:auto;overscroll-behavior:contain}
 .dlg::before{content:"";align-self:center;width:40px;height:4px;border-radius:9px;background:var(--line-c);flex:none}
 .dlg-foot{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:4px}
-.steps{display:flex;flex-direction:column;gap:10px}
 .step{display:grid;grid-template-columns:28px minmax(0,1fr) 70px 32px;gap:6px;align-items:center}
 .step .due-in{grid-column:2/4}
 .step .n{width:26px;height:26px;border:1px solid var(--kd);border-radius:50%;display:grid;place-items:center;background:var(--k);font-family:var(--serif);font-size:.85rem}
@@ -228,6 +227,20 @@ dialog[open]{animation:sheetUp .45s cubic-bezier(.2,.8,.3,1)}
 .checkbox-panel .log{margin:0 0 6px;padding:0}
 .estbox{margin:.6rem 0 0;padding:.6rem .75rem;border-radius:12px;background:var(--sage-l, #eef3ea);font-size:.86rem;line-height:1.55}
 .estbox small{color:var(--ink-2, #6b6368)}
+.goal-schedule{list-style:none;padding:0;margin:0;display:grid;gap:5px}
+.goal-slot{display:flex;justify-content:space-between;align-items:center;gap:6px 12px;flex-wrap:wrap;width:100%;
+  text-align:left;border:var(--line);background:var(--k);border-radius:12px;padding:5px 10px;cursor:pointer;font-size:.84rem}
+.goal-slot b{font-variant-numeric:tabular-nums;font-weight:500;white-space:nowrap}
+.goal-slot:focus-visible{outline:2px solid var(--kd);outline-offset:2px}
+.goal-stages{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.goal-stage-h{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:.86rem;margin-bottom:4px}
+.goal-stage-h small{color:var(--ink-soft);white-space:nowrap}
+.goal-stage.now .goal-stage-h b{color:var(--kd)}
+.goal-stage.now .goal-slot{border-color:var(--kd)}
+.goal-stage.done{opacity:.55}
+.stagerow{display:grid;grid-template-columns:22px minmax(0,1fr) 64px 30px;gap:6px;align-items:center}
+.stagerow input[type=checkbox]{width:18px;height:18px;accent-color:var(--sage-dd)}
+.stagerow.done .inp[data-gs="title"]{text-decoration:line-through;color:var(--ink-soft)}
 .hint{display:block;font-size:.78rem;color:var(--ink-2, #8a8086);font-weight:400;margin-top:.2rem}
 .thinking{text-align:center;padding:20px;color:var(--ink-soft)}
 .thinking svg{width:100px}
@@ -362,11 +375,6 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 .goal .meta{font-size:.8rem;color:var(--ink-soft);display:flex;gap:4px 10px;flex-wrap:wrap}
 .goal .fc{font-size:.84rem}
 .goal .fc.risk{color:var(--rose-dd)}
-.stages{display:flex;gap:4px;margin:2px 0}
-.stg{flex:1;min-width:0;border:1px solid var(--line-c);border-radius:10px;padding:3px 6px;font-size:.72rem;line-height:1.35;background:#fff}
-.stg.now{background:var(--k);border-color:var(--kd);font-weight:500}
-.stg.past{opacity:.5}
-.stg small{display:block;font-size:.66rem}
 .seg{display:inline-flex;border:var(--line);border-radius:999px;overflow:hidden}
 .seg button{border:0;background:var(--paper);padding:3px 14px;cursor:pointer;font-size:.85rem}
 .seg button[aria-pressed="true"]{background:var(--rose);color:var(--rose-dd)}
@@ -382,8 +390,6 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 .dotk.sq{border-radius:2px}
 .day .blooms{display:flex;flex-wrap:wrap;justify-content:center;gap:1px}
 .day .blooms svg{width:14px;height:14px;display:block}
-.stagerow{display:grid;grid-template-columns:26px minmax(0,1fr) 64px 30px;gap:6px;align-items:center}
-.stagerow small{grid-column:2/-1;margin-top:-4px;font-size:.74rem}
 .imp{display:grid;grid-template-columns:22px minmax(0,1fr);gap:6px;border-top:var(--line);padding:8px 0}
 .imp .f{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px}
 .imp .f .wide{grid-column:1/-1}
@@ -431,13 +437,6 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 .mv .new{background:var(--sage);border-radius:8px;padding:0 6px;color:var(--sage-dd)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}
 .chips button[aria-pressed="true"]{background:var(--rose);border-color:var(--rose-d);color:var(--rose-dd)}
-.gstage{display:grid;grid-template-columns:22px minmax(0,1fr) 62px 28px;gap:6px;align-items:center;border-top:1px dashed var(--line-c);padding-top:8px}
-.gstage:first-child{border-top:0;padding-top:0}
-.gstage .dates{grid-column:2/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:8px}
-.gstage .dates .field{font-size:.8rem}
-.gstage .inp{padding:4px 8px}
-.gstage input[type=checkbox]{width:18px;height:18px;accent-color:var(--sage-dd)}
-.gstage.done .inp[data-gs="title"]{text-decoration:line-through;color:var(--ink-soft)}
 details.more{border:var(--line);border-radius:14px;padding:6px 12px;background:#fff}
 details.more summary{cursor:pointer;font-size:.86rem;color:var(--ink-soft)}
 details.more[open] summary{margin-bottom:8px}
@@ -445,7 +444,6 @@ details.admin-fold{margin-top:12px;border-top:var(--line);padding-top:10px}
 details.admin-fold>summary{cursor:pointer;font-family:var(--serif);letter-spacing:.06em}
 details.admin-fold[open]>summary{margin-bottom:8px}
 .report{white-space:pre-wrap;font-family:var(--font);font-size:.86rem;line-height:1.65;background:#fff;border:var(--line);border-radius:14px;padding:12px;margin:0;max-height:52dvh;overflow:auto}
-.stages[data-editgoal]{cursor:pointer}
 #calendarCard{scroll-margin-top:80px}
 #makeupCard{border-top:var(--line);margin-top:14px;padding-top:12px}
 #makeupCard .acts{margin-top:14px}
@@ -509,13 +507,10 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
 .pedit-err{color:var(--rose-dd)}
 .chat-day{align-self:center;font-size:.74rem;color:var(--ink-soft);background:rgba(255,255,255,.7);border-radius:999px;padding:1px 10px}
 .prep-ask{margin-top:8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.65);display:flex;flex-direction:column;gap:6px}
-.stage-when{transition:opacity .2s}.stage-when.stale{opacity:.45}.stage-when.warn,.stage-sum.warn{color:var(--rose-dd)}
-.stage-sum{display:block;margin-top:8px;font-size:.84rem}
 .evt-meta{display:block}
 .evt-buffer{display:block;font-size:.72rem;opacity:.65}
 .co-dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--rose-dd);margin-left:6px;vertical-align:middle}
 @media (max-width:479px){
-  .gstage .dates{grid-column:1/-1}
   .evt{flex-wrap:wrap}
   .evt .tx{flex-basis:60%;overflow-wrap:anywhere}
   .evt .acts{margin-left:auto}
@@ -695,6 +690,7 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       <h2>介面與連線</h2>
       <div class="setting-controls">
         <span class="badge" id="aiBadge"><span class="dot"></span>連線中…</span>
+          <small id="aiUsage" aria-live="polite" style="flex-basis:100%"></small>
         <span class="badge" id="grpBadge"><span class="dot"></span>訊息服務</span>
         <button class="btn sm" id="motionBtn" type="button" aria-pressed="false">減少動態效果：關</button>
         <button class="btn sm" id="chatClearBtn" type="button">清除聊天紀錄</button>
@@ -777,28 +773,30 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       </div>
       <label class="field" data-for="deadline">範圍（教到哪裡、要考哪些）
         <input name="scope" maxlength="300" placeholder="例如：Ch7–Ch12、第三章到第七章、行程、執行緒、死結">
-        <small class="hint">寫出章節或主題，Bloomly 會照章節分階段，並用你自己過去的速度估時數</small></label>
+        <small class="hint">寫出章節或主題，Bloomly 會參考你過去的速度估時數。</small></label>
       <div class="row2 date-fields" data-for="deadline">
         <label class="field">截止日／考試日<input type="date" name="due"></label>
+        <label class="field">截止時間（選填）<input type="time" name="due_time" step="60"></label>
         <label class="field">這些內容你熟嗎<select name="familiarity"><option value="normal">普通</option><option value="good">很熟，複習就好</option><option value="weak">不太熟，要從頭讀</option></select></label>
       </div>
       <label class="field" data-for="deadline" id="totalField">大概要幾小時<input type="number" name="total_hours" min="0.5" max="300" step="0.5" inputmode="decimal" placeholder="不確定就留空，Bloomly 幫你估">
         <small class="hint" id="goalEst" aria-live="polite"></small></label>
+      <label class="check" data-for="deadline" id="goalReminder"><input type="checkbox" name="reminder_only">只記截止</label>
+      <div class="field" id="stageEdit" hidden>
+        <span>階段 <small class="hint" style="display:inline">名稱、時數可以改；提早讀完的打勾。日期會跟著行事曆排到的時段走</small></span>
+        <div class="stack" id="goalStageRows" style="display:flex;flex-direction:column;gap:8px"></div>
+        <div class="acts" style="justify-content:flex-start;margin-top:2px">
+          <button class="btn sm yellow" type="button" id="gsAdd">＋ 階段</button>
+          <button class="btn sm purple" type="button" id="gsRegen" aria-pressed="false">✿ 依範圍重新分階段</button>
+        </div>
+        <small class="hint" id="gsSum"></small>
+      </div>
       <label class="field" data-for="weekly" hidden>每週幾小時<input type="number" name="weekly_hours" min="0.5" max="40" step="0.5" value="3" inputmode="decimal"></label>
       <label class="field" data-for="weekly" hidden>怎麼分配<select name="days_per_week">
           <option value="0">不限天數，一週做滿就好</option><option value="7">每天做一點</option>
           <option value="6">每週 6 天</option><option value="5">每週 5 天</option><option value="4">每週 4 天</option>
           <option value="3">每週 3 天</option><option value="2">每週 2 天</option><option value="1">每週 1 天</option></select>
         <small class="hint" id="habitHint" aria-live="polite"></small></label>
-      <div class="field" id="stageEdit" hidden>
-        <span>階段 <small class="hint" style="display:inline">名稱、時數、日期都可以改；提早讀完的打勾</small></span>
-        <div class="steps" id="goalStageRows"></div>
-        <div class="acts" style="justify-content:flex-start;margin-top:2px">
-          <button class="btn sm yellow" type="button" id="gsAdd">＋ 階段</button>
-          <button class="btn sm purple" type="button" id="gsRegen">✿ 重新分階段</button>
-        </div>
-        <small class="hint" id="gsSum"></small>
-      </div>
       <details class="more"><summary>更多：重要程度、備註</summary>
         <div class="stack" style="display:flex;flex-direction:column;gap:10px">
           <label class="field">重要程度<select name="priority"><option value="normal">一般</option><option value="high">重要</option><option value="low">可延後</option></select></label>
@@ -808,23 +806,9 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       <label class="check" data-edit-only hidden><input type="checkbox" name="done">這個目標完成了</label>
       <div class="dlg-foot">
         <button class="btn" type="button" data-close>取消</button>
-        <button class="btn pink" type="submit" id="goalSubmit">下一步：分階段</button>
+        <button class="btn pink" type="submit" id="goalSubmit">排進行事曆</button>
       </div>
     </form>
-  </div>
-</dialog>
-
-<!-- 分階段 -->
-<dialog id="stageDlg" aria-labelledby="stageH">
-  <div class="dlg">
-    <h2 id="stageH">分階段</h2>
-    <div id="stageBody"></div>
-    <div class="dlg-foot">
-      <button class="btn" type="button" data-close>取消</button>
-      <button class="btn yellow" type="button" id="stageAdd">＋ 階段</button>
-      <button class="btn purple" type="button" id="stageRetry">重新產生</button>
-      <button class="btn pink" type="button" id="stageApply">排進行事曆</button>
-    </div>
   </div>
 </dialog>
 
@@ -845,10 +829,12 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
         <label class="field" data-weekly hidden>每週<select name="weekday"></select></label>
         <label class="field">地點<input name="place" maxlength="40"></label>
       </div>
-      <div class="row2">
+      <label class="check" data-exam hidden><input type="checkbox" name="time_pending">考試時間待補</label>
+      <div class="row2" data-event-times>
         <label class="field">開始<input class="tp" data-time name="start" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="例如 14:00" autocomplete="off" required></label>
         <label class="field">結束<input class="tp" data-time name="end" inputmode="none" maxlength="5" pattern="([01][0-9]|2[0-3]):[0-5][0-9]" placeholder="例如 16:00" autocomplete="off" required></label>
       </div>
+      <div data-exam id="eventPrep" hidden></div>
       <label class="field">行程後保留時間（分鐘）
         <input class="inp" type="number" name="buffer_minutes" min="0" max="180" value="0" inputmode="numeric">
         <small>可留給寫日誌、通勤或休息。Bloomly 自動排程時會避開這段時間。</small>
@@ -950,6 +936,7 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
 </dialog>
 
 <div id="toast" role="status" aria-live="polite"></div>
+<div id="aiSwitchNotice" class="alert" role="status" hidden style="position:fixed;top:calc(60px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100% - 24px);z-index:20"></div>
 <script>
 /* ===== 直覺操作（參考 Motion）：一句話新增、目標風險、一鍵重排 =====
    全部是前端類別，只呼叫既有的 /api 與 MCP 工具（preview_makeup／confirm_makeup／mark_session），不改 MCP 架構。 */
@@ -1042,6 +1029,30 @@ class PrepOffer {
 
 /** 確認卡片的「修改」：新增目標可改名稱、截止日、總時數；新增行程可改名稱、日期、時間。
     改完按「更新預覽」重新試算（/api/revise），新的卡片一樣要按確認才寫入。 */
+function examPrepFields(eventId = "", args = {}) {
+  const linked = eventId && S.goals.find(g => g.exam_event_id === eventId);
+  if (linked) return `<small>已連結讀書目標「${esc(linked.title)}」</small>`;
+  const mode = args.link_goal_id ? `goal:${args.link_goal_id}` : args.prep_hours === "auto" ? "auto" : args.prep_hours ? "hours" : "";
+  const goals = S.goals.filter(g => g.type === "deadline" && !g.done && !g.reminder_only && !g.exam_event_id);
+  const choices = [["", "只登記考試"], ["hours", "輸入準備時數"], ["auto", "幫我估準備時數"],
+    ...goals.map(g => [`goal:${g.id}`, `連結：${g.title}（${md(g.due)}）`])];
+  return `<label class="field">準備計畫<select name="prep_choice">${choices.map(([value, label]) =>
+    `<option value="${esc(value)}" ${value === mode ? "selected" : ""}>${esc(label)}</option>`).join("")}</select></label>
+    <label class="field" ${mode === "hours" ? "" : "hidden"}>準備時數<input type="number" name="prep_amount" min="0.5" max="300" step="0.5"
+      ${mode === "hours" ? "required" : "disabled"} value="${mode === "hours" ? esc(args.prep_hours) : ""}"></label>`;
+}
+function examPrepArgs(form) {
+  const choice = form.elements.prep_choice?.value || "";
+  return {prep_hours: choice === "auto" ? "auto" : choice === "hours" ? form.elements.prep_amount.value : "",
+    link_goal_id: choice.startsWith("goal:") ? choice.slice(5) : ""};
+}
+document.addEventListener("change", e => {
+  if (e.target.name !== "prep_choice") return;
+  const amount = e.target.form.elements.prep_amount;
+  amount.disabled = !(amount.required = e.target.value === "hours");
+  amount.closest("label").hidden = amount.disabled;
+});
+
 class PendingEditor {
   static editable(p) { return ["add_goal", "add_event"].includes(p.tool); }
   static fields(p) {
@@ -1054,11 +1065,14 @@ class PendingEditor {
       rows.push(`<label class="field">怎麼分配<select class="inp" name="days_per_week">${opts.map(([v, t]) =>
         `<option value="${v}" ${+(a.days_per_week || 0) === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`);
     } else if (p.tool === "add_goal") {
-      rows.push(f("截止日", "due", `type="date" min="${add(S.today, 1)}" required value="${a.due || ""}"`));
-      rows.push(f("總共要花幾小時（空白＝讓系統估）", "total_hours", `type="number" min="0.5" max="300" step="0.5" value="${a.total_hours ?? ""}" placeholder="自動估"`));
+      rows.push(f("截止日", "due", `type="date" min="${S.today}" required value="${a.due || ""}"`));
+      rows.push(f("截止時間", "due_time", `type="time" step="60" value="${a.due_time || ""}"`));
+      if (!a.reminder_only) rows.push(f("總共要花幾小時（空白＝讓系統估）", "total_hours", `type="number" min="0.5" max="300" step="0.5" value="${a.total_hours ?? ""}" placeholder="自動估"`));
     } else {
       if (a.repeat !== "weekly") rows.push(f("日期", "date", `type="date" min="${S.today}" required value="${a.date || ""}"`));
-      rows.push(`<div class="pedit-row">${f("開始", "start", `type="time" step="300" required value="${a.start || ""}"`)}${f("結束", "end", `type="time" step="300" required value="${a.end || ""}"`)}</div>`);
+      const required = a.kind === "exam" ? "" : "required";
+      rows.push(`<div class="pedit-row">${f("開始", "start", `type="time" ${required} value="${a.start || ""}"`)}${f("結束", "end", `type="time" ${required} value="${a.end || ""}"`)}</div>`);
+      if (a.kind === "exam") rows.push(examPrepFields("", a));
       rows.push(f("一起參加的人（用、隔開，自己一個人就留空）", "participants", `maxlength="80" placeholder="例如：阿哲、小美" value="${esc((a.participants || []).join("、"))}"`));
     }
     return rows.join("");
@@ -1075,9 +1089,13 @@ class PendingEditor {
   static async submit(form) {
     const id = form.dataset.pform, args = {};
     for (const el of form.elements) {
-      if (!el.name) continue;
+      if (!el.name || el.name === "prep_choice" || el.name === "prep_amount") continue;
       args[el.name] = el.type === "number" || el.name === "days_per_week" ? (el.value === "" ? "" : Number(el.value))
         : el.name === "participants" ? el.value.split(/[,，、\s]+/).map(x => x.trim()).filter(Boolean) : el.value.trim();
+    }
+    if (form.elements.prep_choice) {
+      Object.assign(args, examPrepArgs(form));
+      args.time_pending = !args.start && !args.end;
     }
     if (args.start && args.end && args.end <= args.start) { form.querySelector(".pedit-err").textContent = "結束要晚於開始。"; return; }
     form.querySelectorAll("button").forEach(b => b.disabled = true);
@@ -1269,7 +1287,7 @@ function show(p) {
   if (!S) return;
   if (p === "cal") renderCal(true);
   if (p === "chat") $("#chat").scrollTop = $("#chat").scrollHeight;
-  if (p === "settings") loadAudit();
+  if (p === "settings") { loadAudit(); refreshAiUsage(); }
 }
 addEventListener("hashchange", () => show(location.hash.slice(1)));
 
@@ -1277,7 +1295,38 @@ addEventListener("hashchange", () => show(location.hash.slice(1)));
 async function post(url, body) {
   const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)});
   if (r.status === 401 && !url.startsWith("/api/auth/")) showLogin("登入已過期，請重新登入。");
+  const providers = (r.headers.get("X-Bloomly-AI-Providers") || "").split(",").filter(Boolean);
+  if (providers.length) {
+    for (const provider of providers) {
+      if ((aiProvider && aiProvider !== provider) || (!aiProvider && provider === "atp")) {
+        const notice = $("#aiSwitchNotice");
+        notice.textContent = `本次 AI 請求改用 ${AI_PROVIDERS[provider] || provider}。`;
+        notice.hidden = false;
+        clearTimeout(aiNoticeTimer);
+        aiNoticeTimer = setTimeout(() => { notice.hidden = true; }, 7000);
+      }
+      aiProvider = provider;
+    }
+    renderHeader();
+    if (page === "settings") refreshAiUsage();
+  }
   return r.json();
+}
+const AI_PROVIDERS = {cloudflare: "Cloudflare", atp: "ATP 備援"};
+let aiProvider = null, aiNoticeTimer;
+async function refreshAiUsage() {
+  const box = $("#aiUsage");
+  try {
+    const response = await fetch("/api/usage", {cache: "no-store"});
+    if (!response.ok) return;
+    const u = await response.json();
+    aiProvider = u.last_provider || u.provider;
+    renderHeader();
+    const mine = u.my_limit ? ` · 你的 AI 請求 ${u.my_calls}/${u.my_limit} 次` : "";
+    box.textContent = `${u.day} · 全站 API 呼叫 ${u.calls}/${u.calls_limit} 次 · ${u.tokens}/${u.tokens_limit} tokens${mine}`
+      + (u.earlier_usage_missing ? "（較早的用量暫時無法讀取）" : "")
+      + (u.cooling ? ` · 冷卻中，約 ${u.cooling} 秒` : "");
+  } catch { box.textContent = "暫時無法讀取 AI 用量"; }
 }
 const cleanErr = t => String(t).replace(/^Error executing tool \w+:\s*/, "").replace(/（已重新排讀書時段；目前 \d+ 個需要處理的問題）/, "");
 const firstLine = t => String(t).split("\n")[0];
@@ -1538,7 +1587,7 @@ function calendarSession(s) {
   return {...s, end: `${String(Math.floor(end / 60)).padStart(2, "0")}:${String(end % 60).padStart(2, "0")}`};
 }
 const sessionsOn = day => (MAKEUP?.preview.sessions || S.sessions).filter(s => s.date === day).map(calendarSession).filter(Boolean).sort((a, b) => a.start.localeCompare(b.start));
-const duesOn = day => S.goals.filter(g => g.type === "deadline" && !g.done && g.due === day);
+const duesOn = day => S.goals.filter(g => g.type === "deadline" && !g.done && g.due === day && !eventOf(g.exam_event_id));
 const sessLabel = s => `${esc(goalOf(s.goal_id)?.title || "")}${s.stage ? `｜${esc(s.stage)}` : ""}`;
 const hrs = s => ((+s.end.slice(0,2)*60 + +s.end.slice(3)) - (+s.start.slice(0,2)*60 + +s.start.slice(3))) / 60;
 
@@ -1548,7 +1597,7 @@ function render() {
   renderHeader(); renderToday(); renderGoals(); renderCal(false); renderSettings(); renderNotes(); renderDemo();
 }
 function renderHeader() {
-  $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI 已連線（Cloudflare）` : `<span class="dot"></span>未設定 AI：使用內建範本`;
+  $("#aiBadge").innerHTML = AI ? `<span class="dot on"></span>AI 已連線${aiProvider ? `（${AI_PROVIDERS[aiProvider]}）` : ""}` : `<span class="dot"></span>未設定 AI：使用內建範本`;
   $("#grpBadge").innerHTML = GROUP_OK ? `<span class="dot on"></span>訊息服務已連線` : `<span class="dot"></span>訊息服務離線（已降級）`;
   $("#grpBadge").title = WARN.join("；");
   $("#todayBadge").textContent = `今天 ${md(S.today)}${S.settings.today ? "（模擬）" : ""}`;
@@ -1583,9 +1632,11 @@ function eventRow(e, day, {tools = false} = {}) {
   const k = e.kind === "class" ? "k-class" : e.kind === "exam" ? "k-exam" : "k-event";
   const pending = (S.pending_reschedules || []).includes(e.id);
   const movable = tools && e.kind === "event" && (pending || (e.date >= S.today && (e.participants || []).length));
-  return `<li class="evt ${k}"><span class="tm">${e.all_day ? "全天" : `${e.start}–${e.end}`}</span>
+  const prep = tools && S.goals.find(g => g.exam_event_id === e.id);
+  return `<li class="evt ${k}"><span class="tm">${e.time_pending ? "時間待補" : e.all_day ? "全天" : `${e.start}–${e.end}`}</span>
     <span class="tx">${esc(e.title)} <span class="chip k">${S.kinds[e.kind]}</span>${evtMeta(e)}</span>
     ${tools ? `<span class="acts">${movable ? `<button class="btn sm purple" type="button" data-co="${e.id}" ${pending ? `aria-label="改期協調（已經有改期單，點開可看大家選的時段）" title="已經有改期單"` : ""}>改期協調${pending ? `<span class="co-dot" aria-hidden="true"></span>` : ""}</button>` : ""}
+      ${prep ? `<button class="btn sm" type="button" data-editgoal="${prep.id}">準備計畫</button>` : ""}
       <button class="btn icon sm" type="button" data-editevent="${e.id}" aria-label="編輯 ${esc(e.title)}">✎</button></span>` : ""}</li>`;
 }
 function renderToday() {
@@ -1649,7 +1700,7 @@ function renderToday() {
   $("#conflictCard").hidden = !conflicts.length;
   $("#conflicts").innerHTML = conflicts.join("");
   const soon = S.events.filter(e => e.kind === "exam" && e.date >= S.today && diff(S.today, e.date) <= 7);
-  soon.forEach(e => notes.push(`<div class="alert demo"><h3>📖 ${esc(e.title)} 還有 ${diff(S.today, e.date) || "0"} 天</h3><p>${mdw(e.date)} ${e.start}${e.place ? `・${esc(e.place)}` : ""}，加油！</p></div>`));
+  soon.forEach(e => notes.push(`<div class="alert demo"><h3>📖 ${esc(e.title)} 還有 ${diff(S.today, e.date) || "0"} 天</h3><p>${mdw(e.date)} ${e.time_pending ? "時間待補" : e.start}${e.place ? `・${esc(e.place)}` : ""}，加油！</p></div>`));
   $("#noticeCard").innerHTML = notes.join("");
 
 }
@@ -1732,20 +1783,47 @@ function sessionReportForm(s, d) {
 
 /* 目標頁 */
 function renderGoals() {
+  const schedule = new Map();
+  for (const session of S.sessions) {
+    const slot = calendarSession(session);
+    if (!slot) continue;
+    if (!schedule.has(slot.goal_id)) schedule.set(slot.goal_id, []);
+    schedule.get(slot.goal_id).push(slot);
+  }
   const card = g => {
     const p = S.progress[g.id] || {};
     const left = g.type === "deadline" ? diff(S.today, g.due) : null;
     const pct = p.percent || 0;
-    const todaySessions = S.today_view.sessions.filter(s => s.goal_id === g.id);
-    const stg = (g.stages || []).map(s => {
-      const now = s.title === p.current_stage && !s.done, past = s.done || s.end < S.today;
-      const todayCount = todaySessions.filter(session => session.stage === s.title).length;
-      const todayHint = todayCount ? `今天 ${todayCount} 段` : !s.done && s.start <= S.today && S.today <= s.end ? "今天未排時段" : "";
-      return `<span class="stg ${now ? "now" : ""} ${past ? "past" : ""}">${s.done ? "✓ " : ""}${esc(s.title)}
-        <small>${s.start === s.end ? md(s.start) : `${md(s.start)}–${md(s.end)}`}</small>
-        ${todayHint ? `<small>${todayHint}</small>` : ""}</span>`;
-    }).join("");
-    const hoursLine = g.type === "deadline"
+    const slots = (schedule.get(g.id) || []).filter(s => !g.done || s.status !== "planned")
+      .sort((a, b) => a.date.localeCompare(b.date) || a.start.localeCompare(b.start));
+    const slotLi = s => {
+      const status = {done: "已完成", partial: "部分完成"}[s.status] || (s.status === "planned" && s.date < S.today ? "沒做到" : "");
+      return `<li><button type="button" class="goal-slot" data-calendar-date="${esc(s.date)}">
+        <span>${mdw(s.date)} <b>${esc(s.start)}–${esc(s.end)}</b></span>
+        <small>${fmtH(hrs(s))}${status ? ` · ${status}` : ""}</small></button></li>`;
+    };
+    /* 有階段：每個階段底下列出它分到的行事曆時段（階段跟時段切塊一致，看時段就知道要讀什麼） */
+    const isMissed = s => s.status === "planned" && s.date < S.today;
+    const allStages = g.type === "deadline" ? g.stages || [] : [];
+    const titles = new Set(allStages.map(st => st.title));
+    const others = slots.filter(s => !titles.has(s.stage));
+    // 沒分到時段、也沒讀完的階段：時數已經排夠（前面的時段比較長，內容一起讀完了）就不顯示；
+    // 真的排不下（有缺口）才留著提醒「還沒排到時段」
+    const stages = allStages.filter(st => st.done || p.shortfall > 0
+      || slots.some(s => s.stage === st.title && !isMissed(s)));
+    const blocks = stages.length ? stages.map(st => {
+      const mine = slots.filter(s => s.stage === st.title);
+      const live = mine.filter(s => !isMissed(s));  // 扣掉過去沒做到的
+      // 只有今天有這個階段還沒做的時段，才標「今天」
+      const now = !g.done && !st.done && live.some(s => s.date === S.today && s.status === "planned");
+      const note = st.done ? "已讀完" : now ? "今天" : live.length ? "" : "還沒排到時段";
+      return `<li class="goal-stage ${st.done ? "done" : ""} ${now ? "now" : ""}">
+        <div class="goal-stage-h"><b>${st.done ? "✓ " : ""}${esc(st.title)}</b><small>${fmtH(live.length ? live.reduce((a, s) => a + hrs(s), 0) : st.hours)}${note ? ` · ${note}` : ""}</small></div>
+        ${mine.length ? `<ul class="goal-schedule">${mine.map(slotLi).join("")}</ul>` : ""}</li>`;
+    }).join("") + (others.length ? `<li class="goal-stage"><div class="goal-stage-h"><b>其他時段</b></div>
+        <ul class="goal-schedule">${others.map(slotLi).join("")}</ul></li>` : "")
+      : slots.map(slotLi).join("");
+    const hoursLine = g.reminder_only ? "只記截止" : g.type === "deadline"
       ? `已完成 ${fmtH(p.done_hours || 0)} / ${fmtH(g.total_hours)} · 這週 ${fmtH(p.week?.done || 0)} / ${fmtH(p.week?.target || 0)}`
       : g.days_per_week
         ? `${g.days_per_week === 7 ? "每天" : `每週 ${g.days_per_week} 天`}、每次 ${habitMin(g.weekly_hours, g.days_per_week)} 分鐘 · 這週做了 ${p.week?.days_done || 0} / ${g.days_per_week} 天`
@@ -1754,15 +1832,16 @@ function renderGoals() {
       <div class="hd">${ICON[flavor(g)]()}<div class="t"><b>${esc(g.title)}</b>
         <div class="meta"><span class="chip k">${g.type === "weekly" ? "每週目標" : "有截止日"}</span>
           ${g.priority === "high" ? `<span class="chip lv-error">重要</span>` : ""}${GoalRisk.chip(g, p)}
-          ${g.type === "deadline" ? `<span>${mdw(g.due)}${left >= 0 ? `・剩 ${left} 天` : "・已過"}</span>` : ""}
-          ${p.current_stage && !g.done ? `<span>現在：${esc(p.current_stage)}</span>` : ""}</div></div></div>
-      <div class="bar"><i style="width:${pct}%"></i></div>
+          ${g.type === "deadline" ? `<span>${mdw(g.due)}${g.due_time ? ` ${esc(g.due_time)}` : ""}${left >= 0 ? `・剩 ${left} 天` : "・已過"}</span>` : ""}</div></div></div>
+      ${g.reminder_only ? "" : `<div class="bar"><i style="width:${pct}%"></i></div>`}
       <small>${hoursLine}</small>
-      ${stg ? `<small>階段日期</small><div class="stages" data-editgoal="${g.id}" title="點一下編輯階段">${stg}</div>` : ""}
+      ${blocks ? `<small>${g.done ? "完成紀錄" : stages.length ? `${stages.length} 個階段 · 行事曆 ${slots.length} 段` : "行事曆時段"}${stages.length ? "" : ` · ${slots.length} 段`}</small>
+        <ul class="${stages.length ? "goal-stages" : "goal-schedule"}">${blocks}</ul>`
+        : g.done || g.reminder_only ? "" : `<small>目前沒有已排時段</small>`}
       ${g.done ? "" : `<div class="fc ${p.status === "risk" ? "risk" : ""}">${p.status === "risk" ? "⏳ " : p.status === "behind" ? "🌱 " : "🌸 "}${esc(p.forecast || "")}${p.missed_hours ? `；最近有 ${fmtH(p.missed_hours)} 沒做到` : ""}</div>`}
       <div class="acts">
         ${p.missed_hours && !g.done ? `<button class="btn sm pink" type="button" data-makeupgoal="${g.id}">補排沒做到的</button>` : ""}
-        <button class="btn sm" type="button" data-editgoal="${g.id}">${g.type === "deadline" ? "編輯目標與階段" : "編輯"}</button>
+        <button class="btn sm" type="button" data-editgoal="${g.id}">${g.type === "deadline" && !g.reminder_only ? "編輯目標與階段" : "編輯目標"}</button>
         <button class="btn sm" type="button" data-delgoal="${g.id}">刪除</button>
       </div></div>`;
   };
@@ -1954,8 +2033,8 @@ function renderDetail(bounce = true) {
     ...evs.map(e => ({t: e.start, html: eventRow(e, day, {tools: true})})),
     ...ss.filter(s => !MAKEUP?.preview.placements.some(p => p.to.id === s.id)).map(s =>
       ({t: s.start, html: sessRow(s, {check: !MAKEUP && (isToday || (isPast && s.status === "done"))})})),
+    ...dues.map(g => ({t: g.due_time || "", html: `<li class="evt" style="--kd:var(--rose-d)"><span class="tm">${g.due_time ? `${esc(g.due_time)} 截止` : "截止"}</span><span class="tx">${esc(g.title)}</span></li>`})),
   ].sort((a, b) => a.t.localeCompare(b.t)).map(x => x.html);
-  const dueRows = dues.map(g => `<li class="evt" style="--kd:var(--rose-d)"><span class="tm">截止</span><span class="tx">${esc(g.title)}</span></li>`);
   const planned = ss.reduce((a, s) => a + hrs(s), 0);
   const repeats = MAKEUP ? "" : (S.repeated_sessions || []).filter(g => g.date === day).map(repeatedRow).join("");
   const previewRows = MAKEUP?.preview.placements.filter(p => p.to.date === day).map(p =>
@@ -1963,7 +2042,7 @@ function renderDetail(bounce = true) {
   $("#detail").innerHTML = `<div class="${bounce ? "bounce" : ""}">
     <div class="dhd">${ss.some(s => s.status === "done") ? BLOOM() : rows.length ? BUD() : EMPTY()}
       <div style="flex:1;min-width:0"><b>${mdw(day)}</b><br><small>${S.settings.blocked_dates.includes(day) ? "不能讀書的日子" : `讀書 ${fmtH(planned)} · ${evs.length} 個行程`}</small></div></div>
-    ${previewRows}${repeats}${rows.length + dueRows.length ? `<ul class="list">${dueRows.join("")}${rows.join("")}</ul>` : !previewRows ? `<div class="soft">這天留白，給自己一點喘息。</div>` : ""}</div>`;
+    ${previewRows}${repeats}${rows.length ? `<ul class="list">${rows.join("")}</ul>` : !previewRows ? `<div class="soft">這天留白，給自己一點喘息。</div>` : ""}</div>`;
 }
 
 /* 設定 */
@@ -2076,26 +2155,30 @@ function renderNotes() {
   $("#legacyNoteList").innerHTML = legacy.map(noteRow).join("");
 }
 
-/* ---------- 目標：新增／編輯／分階段 ---------- */
-let editingGoal = null, stageDraft = null, gsRows = [], gsDirty = false;
+/* ---------- 目標：新增／編輯 ---------- */
+let editingGoal = null, gsRows = [], gsDirty = false, gsRegen = false;
 function openGoal(id = null, prefill = null) {
   const f = $("#goalForm"), g = id ? goalOf(id) : null;
   editingGoal = id;
   f.reset();
-  gsRows = (g?.stages || []).map(x => ({...x})); gsDirty = false;
+  gsRows = (g?.stages || []).map(x => ({title: x.title, hours: x.hours, done: !!x.done})); gsDirty = gsRegen = false;
+  $("#gsRegen").setAttribute("aria-pressed", "false");
+  f.due.disabled = f.due_time.disabled = !!g?.exam_event_id;
+  f.due.min = S.today;
+  f.total_hours.disabled = !!g?.reminder_only;
   $("#goalH").innerHTML = `<span class="orn">${ORN()}</span>${g ? "編輯目標" : "新目標"}`;
   f.querySelectorAll("[name=type]").forEach(r => { r.checked = r.value === (g?.type || "deadline"); r.disabled = !!g; });
   if (g) {
     f.title.value = g.title; f.priority.value = g.priority || "normal"; f.notes.value = g.notes || ""; f.done.checked = !!g.done;
     if (g.type === "deadline") {
-      f.due.value = g.due; f.total_hours.value = g.total_hours; f.scope.value = g.scope || "";
+      f.due.value = g.due; f.due_time.value = g.due_time || "";
+      f.total_hours.value = g.reminder_only ? "" : g.total_hours; f.scope.value = g.scope || "";
       f.familiarity.value = g.familiarity || "normal";
       f.querySelectorAll("[name=kind]").forEach(r => r.checked = r.value === (g.kind || "other"));
     } else { f.weekly_hours.value = g.weekly_hours; f.days_per_week.value = String(g.days_per_week || 0); }
     habitHint();
   } else {
     f.days_per_week.value = "0"; habitHint();
-    f.due.min = add(S.today, 1);
     if (prefill) {  // 從行事曆的考試直接建立「準備考試」的目標
       f.title.value = prefill.title || ""; f.due.value = prefill.due || "";
       f.querySelectorAll("[name=kind]").forEach(r => r.checked = r.value === (prefill.kind || "other"));
@@ -2104,36 +2187,56 @@ function openGoal(id = null, prefill = null) {
   $("#goalEst").textContent = ""; kindTouched = !!prefill;
   f.querySelector("[data-edit-only]").hidden = !g;
   syncGoalType();
-  drawGoalStages();
   $("#goalDlg").showModal();
 }
 function syncGoalType() {
   const f = $("#goalForm"), t = f.querySelector("[name=type]:checked").value;
   f.querySelectorAll("[data-for]").forEach(el => el.hidden = el.dataset.for !== t);
   f.due.required = t === "deadline";
-  const staged = !!editingGoal && t === "deadline";
+  const reminder = editingGoal ? goalOf(editingGoal)?.reminder_only : f.reminder_only.checked;
+  $("#goalReminder").hidden = t !== "deadline" || !!editingGoal;
+  f.total_hours.disabled = !!reminder;
+  if (reminder) $("#totalField").hidden = true;
+  const staged = !!editingGoal && t === "deadline" && !reminder;
   $("#stageEdit").hidden = !staged;
   if (staged && gsRows.length) $("#totalField").hidden = true;  // 有階段時，總時數＝各階段加總
-  $("#goalSubmit").textContent = editingGoal ? "儲存並重新排程" : t === "deadline" ? "下一步：分階段" : "排進行事曆";
+  $("#goalSubmit").textContent = editingGoal ? "儲存並重新排程" : reminder ? "記下截止" : "排進行事曆";
+  drawGoalStages();
 }
-/* 編輯目標裡的階段：名稱、時數、日期、提早做完 */
+/* 編輯目標裡的階段：名稱、時數、提早讀完打勾（日期由排程對齊行事曆時段，不用填） */
 function drawGoalStages() {
   if ($("#stageEdit").hidden) return;
-  const due = $("#goalForm").due.value;
-  $("#goalStageRows").innerHTML = gsRows.length ? gsRows.map((r, i) => `<div class="gstage ${r.done ? "done" : ""}">
+  $("#goalStageRows").innerHTML = gsRows.length ? gsRows.map((r, i) => `<div class="stagerow ${r.done ? "done" : ""}">
       <input type="checkbox" data-gs="done" data-i="${i}" ${r.done ? "checked" : ""} aria-label="第 ${i + 1} 階段已經讀完">
       <input class="inp" value="${esc(r.title)}" data-gs="title" data-i="${i}" maxlength="30" aria-label="第 ${i + 1} 階段名稱">
       <input class="inp" type="number" min="0.5" max="300" step="0.5" value="${r.hours}" data-gs="hours" data-i="${i}" aria-label="第 ${i + 1} 階段時數" inputmode="decimal">
-      <button class="btn icon sm" type="button" data-gsrm="${i}" aria-label="刪除第 ${i + 1} 階段">×</button>
-      <div class="dates">
-        <label class="field">開始日期<input class="inp" type="date" value="${r.start || ""}" data-gs="start" data-i="${i}" ${due ? `max="${add(due, -1)}"` : ""} aria-label="第 ${i + 1} 階段開始日期"></label>
-        <label class="field">結束日期<input class="inp" type="date" value="${r.end || ""}" data-gs="end" data-i="${i}" ${due ? `max="${add(due, -1)}"` : ""} aria-label="第 ${i + 1} 階段結束日期"></label>
-      </div></div>`).join("")
-    : `<small class="soft">還沒有階段，按「重新分階段」讓 Bloomly 幫你分。</small>`;
+      <button class="btn icon sm" type="button" data-gsrm="${i}" aria-label="刪除第 ${i + 1} 階段">×</button></div>`).join("")
+    : `<small class="soft">還沒有階段，按「＋ 階段」自己加，或在上面寫範圍讓 Bloomly 照章節分。</small>`;
   const sum = gsRows.reduce((a, r) => a + (+r.hours || 0), 0);
-  $("#gsSum").textContent = gsRows.length ? `共 ${fmtH(sum)}（總時數會跟著改成這個數字）` : "";
-  $("#gsAdd").disabled = gsRows.length >= 5;
+  $("#gsSum").textContent = gsRegen ? "儲存後會依上面的範圍重新分階段（總時數照上面的數字）"
+    : gsRows.length ? `共 ${fmtH(sum)}（總時數會跟著改成這個數字）` : "";
+  $("#gsAdd").disabled = gsRows.length >= 5 || gsRegen;
+  $("#goalStageRows").style.opacity = gsRegen ? ".45" : "";
 }
+document.addEventListener("input", e => {
+  const t = e.target;
+  if (!t.dataset.gs) return;
+  const r = gsRows[+t.dataset.i];
+  if (t.dataset.gs === "done") { r.done = t.checked; t.closest(".stagerow").classList.toggle("done", t.checked); }
+  else r[t.dataset.gs] = t.value;
+  gsDirty = true;
+  if (t.dataset.gs === "hours") {
+    const sum = gsRows.reduce((a, x) => a + (+x.hours || 0), 0);
+    $("#gsSum").textContent = `共 ${fmtH(sum)}（總時數會跟著改成這個數字）`;
+  }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-gsrm]");
+  if (!b) return;
+  gsRows.splice(+b.dataset.gsrm, 1); gsDirty = true;
+  if (!gsRows.length) $("#totalField").hidden = false;
+  drawGoalStages();
+});
 /* 填範圍時，即時告訴使用者「大概要幾小時、根據什麼」 */
 let estTimer = null;
 const EXAM_RE = /考|測驗|期中|期末|多益|toeic|托福|檢定|證照|日檢|jlpt|exam|quiz/i, REPORT_RE = /報告|作業(?!系統)|專題|論文|企劃|簡報|project|paper|report/i;
@@ -2147,98 +2250,6 @@ function goalEstimate() {
       : "讀不出章節，可以寫成「Ch3–Ch7」或用頓號分開主題";
   }, 350);
 }
-async function openStages(goal, setFor = null) {
-  stageDraft = {goal, setFor, rows: [], source: null};
-  $("#stageH").textContent = `把「${goal.title}」分成幾個階段`;
-  $("#stageBody").innerHTML = `<div class="thinking">${BUD()}<div>${AI ? "AI 正在想階段" : "正在套用內建範本"}<span class="typing"><span></span><span></span><span></span></span></div></div>`;
-  ["#stageAdd", "#stageRetry", "#stageApply"].forEach(s => $(s).disabled = true);
-  if (!$("#stageDlg").open) $("#stageDlg").showModal();
-  try {
-    const r = await post("/api/stages", {title: goal.title, due: goal.due, total_hours: goal.total_hours || null, notes: goal.notes || "",
-      kind: goal.kind || "", scope: goal.scope || "", familiarity: goal.familiarity || "normal"});
-    if (!r.ok) throw new Error(r.result);
-    stageDraft.rows = r.proposal.stages.map(s => ({title: s.title, hours: s.hours, start: s.start, end: s.end}));
-    stageDraft.source = r.source; stageDraft.perWeek = r.proposal.hours_per_week; stageDraft.est = r.proposal.estimate;
-    if (r.limited) toast(r.limited, true);
-    stageDraft.goal.kind = r.proposal.kind;
-    drawStages();
-  } catch (e) { $("#stageBody").innerHTML = `<p>產生失敗：${esc(cleanErr(e.message))}</p>`; }
-  finally { ["#stageAdd", "#stageRetry", "#stageApply"].forEach(s => $(s).disabled = false); }
-}
-function drawStages() {
-  const total = stageDraft.rows.reduce((a, r) => a + (+r.hours || 0), 0);
-  const est = stageDraft.est;
-  const src = stageDraft.source === "scope" ? `<span class="chip lv-info">照你的範圍</span>`
-    : stageDraft.source === "ai" ? `<span class="chip lv-info">AI 建議</span>` : `<span class="chip lv-warn">內建範本${AI ? "（AI 這次沒回應）" : ""}</span>`;
-  const why = est ? `<div class="estbox"><b>為什麼是 ${fmtH(est.hours)}？</b>範圍 ${est.units} 個單元 × 每單元 ${est.per_unit} 小時 ≈ ${fmtH(est.study)}，
-      再加 ${fmtH(est.review)} 複習。<br><small>${esc(est.basis)}。覺得不對可以直接改每個階段的時數。</small></div>`
-    : stageDraft.source !== "scope" && !stageDraft.goal.scope && !stageDraft.setFor
-      ? `<div class="estbox"><small>沒有填範圍，時數是一般估計。回上一步填「Ch7–Ch12」這類範圍，會照章節分、也估得比較準。</small></div>` : "";
-  $("#stageBody").innerHTML = `<p style="margin:0;font-size:.9rem">${src} <span id="stageTotal">${stageDraft.rows.length} 個階段、共 ${fmtH(total)}</span>，到 ${mdw(stageDraft.goal.due)} 為止。
-      下面是照你現在的空檔試排的日期，改時數會即時更新；按「排進行事曆」才會真的加入。</p>${why}
-    <div class="steps">${stageDraft.rows.map((r, i) => `<div class="stagerow">
-      <span class="n" style="width:24px;height:24px;border:1px solid var(--rose-d);border-radius:50%;display:grid;place-items:center;background:var(--rose);font-size:.8rem">${i + 1}</span>
-      <input class="inp" value="${esc(r.title)}" data-sf="title" data-i="${i}" aria-label="第 ${i + 1} 階段名稱">
-      <input class="inp" type="number" min="0.5" max="300" step="0.5" value="${r.hours}" data-sf="hours" data-i="${i}" aria-label="第 ${i + 1} 階段時數" inputmode="decimal">
-      <button class="btn icon sm" type="button" data-rmstage="${i}" aria-label="刪除第 ${i + 1} 階段">×</button>
-      <small class="stage-when" data-stage-when="${i}">${r.start ? `${mdw(r.start)} – ${mdw(r.end)}` : "試排中…"}</small></div>`).join("")}</div>
-    <small class="stage-sum" id="stageSum" aria-live="polite"></small>`;
-  $("#stageAdd").disabled = stageDraft.rows.length >= 5;
-  StagePreview.schedule(0);
-}
-
-/** 階段視窗即時預覽：照目前的階段與時數，在副本上試排（/api/preview，不寫入、不用 AI），每列顯示實際會排在哪幾天。 */
-const StagePreview = {
-  timer: null, seq: 0,
-  request() {
-    const rows = stageDraft.rows.filter(r => String(r.title).trim()).map(r => ({title: r.title.trim(), hours: +r.hours || 1}));
-    if (!rows.length) return null;
-    const g = stageDraft.goal;
-    return stageDraft.setFor
-      ? {tool: "set_goal_stages", args: {goal_id: stageDraft.setFor, stages: rows}}
-      : {tool: "add_goal", args: {title: g.title, type: "deadline", due: g.due, priority: g.priority, notes: g.notes, stages: rows,
-          kind: g.kind, scope: g.scope, familiarity: g.familiarity,
-          total_hours: rows.reduce((a, r) => a + r.hours, 0)}};  // 總時數＝各階段相加（使用者改的時數要算數）
-  },
-  schedule(delay = 400) {
-    clearTimeout(this.timer);
-    document.querySelectorAll("[data-stage-when]").forEach(el => el.classList.add("stale"));
-    this.timer = setTimeout(() => this.run(), delay);
-  },
-  async run() {
-    const req = this.request(), my = ++this.seq;
-    if (!req) return;
-    let r;
-    try { r = await post("/api/preview", req); } catch (e) { r = {ok: false, result: e.message}; }
-    if (my !== this.seq || !$("#stageDlg").open) return;  // 又改了：只顯示最新一次的結果
-    const sum = $("#stageSum");
-    if (!r.ok || !r.plan) {
-      document.querySelectorAll("[data-stage-when]").forEach(el => { el.classList.remove("stale"); el.textContent = "日期試排不出來"; });
-      if (sum) sum.textContent = `✕ ${cleanErr(r.result || "")}`;
-      return;
-    }
-    // 每列：這個階段的日期範圍（照時數比例分配，改時數就會變）＋範圍內排到的讀書時段
-    const stages = r.plan.stages.filter(x => x.title);
-    stageDraft.rows.forEach((row, i) => {
-      const el = $(`[data-stage-when="${i}"]`), st = stages.find(x => x.title === row.title.trim()) || stages[i];
-      if (!el) return;
-      el.classList.remove("stale", "warn");
-      if (!st?.start) { el.textContent = "日期試排不出來"; return; }
-      const ss = r.plan.sessions.filter(x => x.stage === st.title);
-      const range = st.start === st.end ? mdw(st.start) : `${mdw(st.start)} – ${mdw(st.end)}`;
-      el.textContent = ss.length ? `${range}｜排了 ${ss.length} 段：${ss.slice(0, 2).map(x => `${md(x.date)} ${x.start}`).join("、")}${ss.length > 2 ? "…" : ""}`
-        : `${range}｜這段的時數在前面的時段就排完了`;
-    });
-    const ss = r.plan.sessions, short = r.plan.shortfall;
-    const all = ss.slice(0, 6).map(x => `${mdw(x.date)} ${x.start}–${x.end}`).join("、") + (ss.length > 6 ? `…共 ${ss.length} 段` : "");
-    const total = stageDraft.rows.reduce((a, x) => a + (+x.hours || 0), 0);
-    $("#stageTotal").textContent = `${stageDraft.rows.length} 個階段、共 ${fmtH(total)}`;
-    sum.textContent = short ? `⚠ 共 ${fmtH(total)}，截止前還差 ${fmtH(short)} 排不進去（可以減少時數，或到設定加讀書時間）。目前排到：${all || "沒有"}`
-      : `共 ${fmtH(total)}，實際讀書時段：${all}`;
-    sum.classList.toggle("warn", !!short);
-  },
-};
-
 /* ---------- 行程：新增／編輯 ---------- */
 let editingEvent = null;
 function openSavedRange(event) {
@@ -2267,6 +2278,8 @@ function openEvent(id = null) {
   if (e?.block_range_id) return openSavedRange(e);
   editingEvent = id;
   f.reset();
+  f.time_pending.checked = !!e?.time_pending;
+  $("#eventPrep").innerHTML = examPrepFields(id || "");
   $("#eventH").innerHTML = `<span class="orn">${ORN()}</span>${e ? "編輯行程" : "新增行程"}`;
   f.querySelectorAll("[name=kind]").forEach(r => r.checked = r.value === (e?.kind || "event"));
   f.repeat.value = e && weeklyEvent(e) ? "weekly" : "none";
@@ -2286,12 +2299,21 @@ function openEvent(id = null) {
 }
 function syncEventKind() {
   const f = $("#eventForm"), k = f.querySelector("[name=kind]:checked").value;
+  if (k === "exam") f.repeat.value = "none";
   const weekly = k === "class" || f.repeat.value === "weekly";
   f.querySelector("[data-once]").hidden = weekly;
   f.querySelector("[data-weekly]").hidden = !weekly;
-  f.querySelector("[data-repeat-field]").hidden = k === "class";
-  f.repeat.disabled = k === "class";
+  f.querySelector("[data-repeat-field]").hidden = k !== "event";
+  f.repeat.disabled = k !== "event";
   f.querySelectorAll("[data-event]").forEach(el => el.hidden = k !== "event");
+  f.querySelectorAll("[data-exam]").forEach(el => el.hidden = k !== "exam");
+  const pending = k === "exam" && f.time_pending.checked;
+  f.querySelector("[data-event-times]").hidden = pending;
+  for (const field of [f.start, f.end]) { field.required = !pending; field.disabled = pending; }
+  if (f.elements.prep_choice) {
+    f.elements.prep_choice.disabled = k !== "exam";
+    f.elements.prep_amount.disabled = k !== "exam" || f.elements.prep_choice.value !== "hours";
+  }
   f.date.required = !weekly;
 }
 
@@ -2412,7 +2434,7 @@ function pendingHTML(p) {
     <div>${esc(p.summary)}</div>
     <small>影響預覽：${V[a.verdict] || "—"}${fixed ? `，會解決 ${fixed} 個問題` : ""}${moved}</small>
     ${mv ? `<ul>${mv}</ul>` : ""}${soon}${list ? `<ul>${list}</ul>` : ""}${PrepOffer.html(p)}
-    <div class="acts"><button class="btn sm" type="button" data-reject="${p.id}">取消</button>${PendingEditor.editable(p) ? `<button class="btn sm" type="button" data-pedit="${p.id}">修改</button>` : ""}<button class="btn sm pink" type="button" data-approve="${p.id}">確認執行</button></div></div>`;
+    <div class="acts"><button class="btn sm" type="button" data-reject="${p.id}">取消</button>${PendingEditor.editable(p) ? `<button class="btn sm" type="button" data-pedit="${p.id}">${p.tool === "add_event" && p.args.kind === "exam" ? "修改／準備計畫" : "修改"}</button>` : ""}<button class="btn sm pink" type="button" data-approve="${p.id}">確認執行</button></div></div>`;
 }
 async function decide(id, approve) {
   const box = $(`#pend-${id}`);
@@ -2781,10 +2803,10 @@ async function clearChatHistory() {
 }
 
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-didit],[data-skip],[data-opt],[data-makeupgoal],[data-restage]," +
-    "[data-editgoal],[data-delgoal],[data-newgoal],[data-newevent],[data-editevent],[data-delevent],[data-import],[data-rmstage],[data-sug]," +
+  const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-didit],[data-skip],[data-opt],[data-makeupgoal]," +
+    "[data-editgoal],[data-delgoal],[data-newgoal],[data-newevent],[data-editevent],[data-delevent],[data-import],[data-sug]," +
     "[data-co],[data-approve],[data-reject],[data-copy-line],[data-share-line],[data-addname],[data-unnote],[data-useslot],[data-saveanyway],[data-thenmove]," +
-    "[data-ci],[data-cichoice],[data-cicancel],[data-repeatmakeup],[data-chgshow],[data-chgok],[data-report],[data-repkind],[data-gsrm]," +
+    "[data-ci],[data-cichoice],[data-cicancel],[data-repeatmakeup],[data-chgshow],[data-chgok],[data-report],[data-repkind]," +
     "[data-conflict-edit],[data-calendar-date],[data-mkconfirm],[data-mkcancel],[data-mkpreview],[data-availability]");
   if (!b) return;
   const d = b.dataset;
@@ -2829,7 +2851,6 @@ document.addEventListener("click", async e => {
   else if (d.chgok !== undefined) markChangesSeen(S.changes?.seq);
   else if (d.report) openReport(d.report);
   else if (d.repkind) openReport(d.repkind);
-  else if (d.gsrm !== undefined) { gsRows.splice(+d.gsrm, 1); gsDirty = true; drawGoalStages(); }
   else if (d.day) { selected = d.day; renderCal(false); renderDetail(true); }
   else if (d.view) { view = d.view; anchor = selected || S.today; renderCal(true); }
   else if (d.makeup) await openMakeup("reschedule_missed", d.makeup === "all" ? {} : {session_id: d.makeup});
@@ -2843,7 +2864,6 @@ document.addEventListener("click", async e => {
     }
   }
   else if (d.makeupgoal) await openMakeup("reschedule_missed", {goal_id: d.makeupgoal});
-  else if (d.restage) openStages(goalOf(d.restage), d.restage);
   else if (d.editgoal) openGoal(d.editgoal);
   else if (d.delgoal) { const g = goalOf(d.delgoal); if (await confirmBox(`刪除「${g.title}」？`, "它排好的讀書時段也會一起刪掉。", "刪除")) tool("delete_goal", {goal_id: g.id}, `已刪除「${g.title}」`); }
   else if (d.newgoal !== undefined) openGoal();
@@ -2854,7 +2874,6 @@ document.addEventListener("click", async e => {
     if (await confirmBox(`從行事曆刪除「${ev.title}」？`, "", "刪除") && await tool("delete_event", {event_id: ev.id}, `已刪除「${ev.title}」`)) b.closest("dialog")?.close();
   }
   else if (d.import !== undefined) openImport();
-  else if (d.rmstage !== undefined) { stageDraft.rows.splice(+d.rmstage, 1); stageDraft.rows.forEach(r => { delete r.start; delete r.end; }); drawStages(); }
   else if (d.sug) ask(d.sug);
   else if (d.co) openCoordinate(d.co);
   else if (d.approve) decide(d.approve, true);
@@ -2898,8 +2917,6 @@ document.addEventListener("click", async e => {
 let kindTouched = false;
 document.addEventListener("input", e => {
   if (e.target.closest("#setForm")) SET_DIRTY = true;
-  // 階段名稱、時數：打字當下就記下來並重新試排日期
-  if (e.target.dataset.sf && stageDraft) { const t = e.target, r = stageDraft.rows[+t.dataset.i]; r[t.dataset.sf] = t.dataset.sf === "hours" ? +t.value : t.value; StagePreview.schedule(); }
   if (e.target.matches("[data-mkdate],[data-mktime]")) dirtyMakeup();
   const t = e.target, f = t.closest("#goalForm");
   if (t.matches("[data-civalue]")) {
@@ -2926,13 +2943,6 @@ document.addEventListener("change", async e => {
       t.checked ? "已完成 ✿" : "已改回還沒做", {changesDialog: false});
     if (!ok) t.checked = !t.checked;
   }
-  if (t.dataset.gs) {
-    const r = gsRows[+t.dataset.i], k = t.dataset.gs;
-    r[k] = k === "done" ? t.checked : k === "hours" ? +t.value : t.value;
-    gsDirty = true;
-    if (k === "done" || k === "hours") drawGoalStages();
-  }
-  if (t.name === "due" && t.closest("#goalForm")) drawGoalStages();
   if (t.dataset.cinote) ciDraft[t.dataset.cinote].note = t.value;
   if (t.dataset.cistage) {
     ciDraft[t.dataset.cistage].stage_done = t.checked;
@@ -2948,9 +2958,9 @@ document.addEventListener("change", async e => {
     r[k] = k === "weekday" ? +t.value : t.value;
     if (k === "kind") { if (t.value === "class" && r.weekday === undefined) r.weekday = r.date ? wd0(r.date) : 0; drawImport(); }
   }
-  if (t.name === "type" && t.closest("#goalForm")) syncGoalType();
+  if (["type", "reminder_only"].includes(t.name) && t.closest("#goalForm")) syncGoalType();
   if (t.closest("#goalForm") && ["kind", "scope", "familiarity", "title"].includes(t.name)) goalEstimate();
-  if (["kind", "repeat"].includes(t.name) && t.closest("#eventForm")) syncEventKind();
+  if (["kind", "repeat", "time_pending"].includes(t.name) && t.closest("#eventForm")) syncEventKind();
   if (t.id === "importFile" && t.files[0]) runImport(t.files[0]);
 });
 
@@ -2961,20 +2971,22 @@ $("#goalForm").addEventListener("submit", async e => {
   const extra = {kind: f.querySelector("[name=kind]:checked").value, scope: f.scope.value.trim(), familiarity: f.familiarity.value};
   if (editingGoal) {
     const g = goalOf(editingGoal), args = {goal_id: g.id, ...base, done: f.done.checked};
-    const steps = [];
     if (g.type === "deadline") {
-      Object.assign(args, extra, {due: f.due.value});
-      if (!gsRows.length && f.total_hours.value) args.total_hours = +f.total_hours.value;
-      if (gsDirty && gsRows.length) {
-        const rows = gsRows.filter(r => String(r.title).trim());
-        if (rows.some(r => !r.start || !r.end)) return toast("每個階段都要有開始和結束日期", true);
-        if (rows.some(r => r.end < r.start)) return toast("有階段的結束日早於開始日", true);
-        if (rows.some(r => r.end >= f.due.value)) return toast(`階段要在截止日 ${md(f.due.value)} 之前結束`, true);
-        steps.push({name: "set_goal_stages", args: {goal_id: g.id, sync_total: true,
-          stages: rows.map(r => ({title: r.title.trim(), hours: +r.hours || 1, start: r.start, end: r.end, done: !!r.done}))}});
-      }
+      Object.assign(args, extra);
+      if (!g.exam_event_id) Object.assign(args, {due: f.due.value, due_time: f.due_time.value});
+      if ((!gsRows.length || gsRegen) && f.total_hours.value) args.total_hours = +f.total_hours.value;
     } else Object.assign(args, {weekly_hours: +f.weekly_hours.value, days_per_week: +f.days_per_week.value});
-    if (await tools([{name: "update_goal", args}, ...steps], `已更新「${args.title}」並重新排程`)) $("#goalDlg").close();
+    const steps = [{name: "update_goal", args}];
+    const rows = gsRows.filter(r => String(r.title).trim());
+    if (g.type === "deadline" && gsRegen) {  // 空陣列＝依範圍章節（或範本）自動分
+      steps.push({name: "set_goal_stages", args: {goal_id: g.id, stages: []}});
+    } else if (g.type === "deadline" && gsDirty && rows.length) {
+      if (new Set(rows.map(r => r.title.trim())).size < rows.length) return toast("階段名稱不能重複", true);
+      // 不送日期：排程會依時數把行事曆時段依序分給各階段，階段日期就是分到的時段
+      steps.push({name: "set_goal_stages", args: {goal_id: g.id, sync_total: true,
+        stages: rows.map(r => ({title: r.title.trim(), hours: Math.max(0.5, +r.hours || 1), done: !!r.done}))}});
+    }
+    if (await tools(steps, `已更新「${args.title}」並重新排程`)) $("#goalDlg").close();
     return;
   }
   if (type === "weekly") {
@@ -2983,9 +2995,26 @@ $("#goalForm").addEventListener("submit", async e => {
       days ? `已新增「${base.title}」，${days === 7 ? "每天" : `每週 ${days} 天`}各排一段` : `已新增「${base.title}」，排進每週的空檔了`)) { $("#goalDlg").close(); location.hash = "goals"; }
     return;
   }
-  $("#goalDlg").close();
-  openStages({...base, ...extra, type, due: f.due.value, total_hours: f.total_hours.value ? +f.total_hours.value : null});
+  const goal = {...base, ...extra, type, due: f.due.value, due_time: f.due_time.value,
+    total_hours: f.total_hours.value ? +f.total_hours.value : null, reminder_only: f.reminder_only.checked};
+  const message = goal.reminder_only ? `已記下「${goal.title}」的截止時間` : `「${goal.title}」排進行事曆了 ✿`;
+  if (await tool("add_goal", goal, message)) {
+    $("#goalDlg").close();
+    location.hash = goal.reminder_only ? "cal" : "goals";
+  }
+
+
 });
+$("#gsRegen").onclick = () => {
+  gsRegen = !gsRegen;
+  $("#gsRegen").setAttribute("aria-pressed", String(gsRegen));
+  $("#totalField").hidden = !gsRegen && gsRows.length > 0;  // 重新分階段時總時數照這欄
+  drawGoalStages();
+};
+$("#gsAdd").onclick = () => {
+  gsRows.push({title: "新的階段", hours: 2, done: false});
+  gsDirty = true; $("#totalField").hidden = true; drawGoalStages();
+};
 document.addEventListener("submit", async e => {
   const f = e.target.closest("[data-ciform]");
   if (!f) return;
@@ -3007,18 +3036,6 @@ document.addEventListener("submit", async e => {
   delete ciDraft[id];
   if (!await tool("report_session", args, msg, {changesDialog: d.status !== "done"})) { ciDraft[id] = d; renderToday(); }
 });
-$("#gsAdd").onclick = () => {
-  const last = gsRows[gsRows.length - 1], due = $("#goalForm").due.value;
-  const start = last?.end && last.end < add(due, -1) ? add(last.end, 1) : add(S.today, 1);
-  gsRows.push({title: "新的階段", hours: 2, start, end: due ? add(due, -1) : start, done: false});
-  gsDirty = true; drawGoalStages();
-};
-$("#gsRegen").onclick = () => {
-  const g = goalOf(editingGoal), f = $("#goalForm");
-  openStages({...g, scope: f.scope.value.trim(), due: f.due.value, kind: f.querySelector("[name=kind]:checked").value,
-    familiarity: f.familiarity.value, total_hours: null}, g.id);
-};
-
 /* ---------- 學習回顧 ---------- */
 let REP = {kind: "daily", day: null, text: ""};
 async function openReport(kind, day = null) {
@@ -3076,24 +3093,6 @@ setInterval(() => {
   }
 }, 60000);
 
-$("#stageRetry").onclick = () => openStages(stageDraft.goal, stageDraft.setFor);
-$("#stageAdd").onclick = () => { stageDraft.rows.push({title: "新的階段", hours: 2}); stageDraft.rows.forEach(r => { delete r.start; delete r.end; }); drawStages(); };
-$("#stageApply").onclick = async () => {
-  const rows = stageDraft.rows.filter(r => String(r.title).trim()).map(r => ({title: r.title, hours: +r.hours || 1}));
-  if (!rows.length) return toast("至少要有一個階段", true);
-  const g = stageDraft.goal;
-  const ok = stageDraft.setFor
-    ? await tool("set_goal_stages", {goal_id: stageDraft.setFor, stages: rows}, "階段更新好了，讀書時段也重新排了")
-    : await tool("add_goal", {title: g.title, type: "deadline", due: g.due, priority: g.priority, notes: g.notes, stages: rows,
-        kind: g.kind, scope: g.scope, familiarity: g.familiarity,
-        total_hours: rows.reduce((a, r) => a + r.hours, 0)}, `「${g.title}」排進行事曆了 ✿`);
-  if (ok) {
-    $("#stageDlg").close();
-    if ($("#goalDlg").open && stageDraft.setFor) { gsRows = (goalOf(stageDraft.setFor).stages || []).map(x => ({...x})); gsDirty = false; syncGoalType(); drawGoalStages(); }
-    else location.hash = "goals";
-  }
-};
-
 function eventFormValues(f) {
   const kind = f.querySelector("[name=kind]:checked").value;
   const args = {title: f.title.value.trim(), kind, start: f.start.value, end: f.end.value, place: f.place.value,
@@ -3101,6 +3100,10 @@ function eventFormValues(f) {
   if (kind !== "class") args.repeat = f.repeat.value;
   if (kind === "class" || f.repeat.value === "weekly") args.weekday = +f.weekday.value; else args.date = f.date.value;
   if (kind === "event") Object.assign(args, {priority: f.priority.value, participants: picked("#eventPeople")});
+  if (kind === "exam") {
+    Object.assign(args, examPrepArgs(f), {time_pending: f.time_pending.checked});
+    if (args.time_pending) Object.assign(args, {start: "", end: "", buffer_minutes: 0});
+  }
   return args;
 }
 $("#eventForm").addEventListener("submit", async e => {
@@ -3132,7 +3135,6 @@ async function checkEvent(args) {
 const movesNote = c => (c.moves || []).length || (c.removed || []).length
   ? `<small>存檔後，這幾段讀書時間會讓開：</small><ul class="log">${(c.moves || []).map(m => `<li>「${esc(m.from.goal)}」${sl(m.from)} → <b>${sl(m.to)}</b></li>`).join("")}${(c.removed || []).map(x => `<li>「${esc(x.goal)}」${sl(x)} → ${removedWhy(x, "add_event")}</li>`).join("")}</ul>` : "";
 async function saveEvent(args, after = null, previewed = false) {
-  const wasNew = !editingEvent;
   const options = {changesDialog: !after && !previewed};  // 存檔前已經看過預覽，就不再跳一次「讀書時段調整了」
   const ok = editingEvent ? await tool("update_event", {event_id: editingEvent, ...args}, `已更新「${args.title}」`, options)
                           : await tool("add_event", args, `已加入「${args.title}」`, options);
@@ -3140,11 +3142,6 @@ async function saveEvent(args, after = null, previewed = false) {
   if (previewed) markChangesSeen(S.changes?.seq);
   $("#eventDlg").close();
   if (after) return openCoordinate(after);
-  // 新增考試：問要不要順便建立「準備這個考試」的目標（行事曆放考試本身，目標放準備）
-  if (wasNew && args.kind === "exam" && args.date > S.today && !S.goals.some(g => !g.done && g.title.includes(args.title))) {
-    if (await confirmBox(`要幫「${args.title}」排讀書時間嗎？`, "考試本身已經放進行事曆。建立一個目標，Bloomly 會依範圍分階段，排進考前的空檔。", "好，建立目標", "先不用"))
-      openGoal(null, {title: `準備${args.title}`, due: args.date, kind: "exam"});
-  }
 }
 /* 沒撞到行程、只會動到讀書時段：先列出哪幾段會讓開，確認後才存 */
 function drawMoves(c) {
@@ -3302,6 +3299,7 @@ async function startApp() {
     }
     show(location.hash.slice(1));
     await load();
+    refreshAiUsage();
     await loadChatHistory();
     $("#startup").hidden = true;
     $("#appMain").hidden = $("#appNav").hidden = $("#chatBtn").hidden = false;

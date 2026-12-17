@@ -118,6 +118,20 @@ def _find(items: list[dict], ref: str) -> dict | None:
     return same[0] if len(same) == 1 else None
 
 
+def _exam_link_matches(event: dict, args: dict, state: dict) -> bool:
+    linked = [g for g in state["goals"] if g.get("exam_event_id") == event["id"]]
+    if not linked:
+        return not (args.get("prep_hours") or args.get("link_goal_id"))
+    if len(linked) != 1:
+        return False
+    goal = linked[0]
+    if args.get("link_goal_id") and goal["id"] != args["link_goal_id"]:
+        return False
+    hours = args.get("prep_hours")
+    return (goal["due"] == event.get("date") and goal.get("due_time", "") == event["start"] and
+            (not hours or hours == "auto" or goal["total_hours"] == round(float(hours) * 2) / 2))
+
+
 def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> tuple[bool, str]:
     """比較寫入前後的資料，確認要求的改動真的發生（避免「說已完成但其實沒存」）。"""
     if tool in ("add_event", "add_goal"):
@@ -127,7 +141,12 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
         ok = len(new) == 1 and new[0]["title"] == " ".join(str(args.get("title", "")).split())[:40]
         if ok and tool == "add_event" and "buffer_minutes" in args:
             ok = new[0].get("buffer_minutes", 0) == args["buffer_minutes"]
+        if ok and tool == "add_event":
+            ok = bool(new[0].get("time_pending")) == bool(args.get("time_pending")) and _exam_link_matches(new[0], args, after)
         if ok and tool == "add_goal":
+            if (new[0].get("due_time", "") != args.get("due_time", "") or
+                    bool(new[0].get("reminder_only")) != bool(args.get("reminder_only"))):
+                return False, "截止時間或只記截止的設定不同"
             n = sum(s["goal_id"] == new[0]["id"] for s in after["sessions"])
             return True, f"新增了 {new[0]['id']}，排了 {n} 段讀書時段"
         return ok, f"新增了 {new[0]['id']}" if ok else "找不到新增的資料"
@@ -147,7 +166,7 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
             return False, "找不到要修改的資料"
         wrong = []
         for k, want in args.items():
-            if k == ref:
+            if k == ref or k in ("prep_hours", "link_goal_id"):
                 continue
             got = now.get(k)
             if k == "title":
@@ -162,8 +181,12 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
                 got = got or "none"
             if k == "buffer_minutes":
                 got = got or 0
+            if k == "time_pending":
+                got = bool(got)
             if got != want and not (k == "participants" and sorted(got or []) == sorted(want or [])):
                 wrong.append(k)
+        if tool == "update_event" and not _exam_link_matches(now, args, after):
+            wrong.append("準備計畫")
         return not wrong, "欄位都已更新" if not wrong else f"這些欄位沒有改成功：{wrong}"
     if tool == "set_goal_stages":
         g = _find(after["goals"], args.get("goal_id", ""))
@@ -238,7 +261,12 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
                 else args.get("date") or "未定日期")
         buffer = f"，結束後保留 {args['buffer_minutes']} 分鐘" if args.get("buffer_minutes") else ""
         who = f"，和 {'、'.join(map(str, args['participants']))} 一起" if args.get("participants") else ""
-        return f"在行事曆加入「{args.get('title', '')}」（{when} {args.get('start', '')}–{args.get('end', '')}{who}）{buffer}"
+        time_label = "時間待補" if args.get("time_pending") else f"{args.get('start', '')}–{args.get('end', '')}"
+        goal = _find(state["goals"], args["link_goal_id"]) if args.get("link_goal_id") else None
+        prep = f"，連結目標「{goal['title']}」" if goal else ""
+        if args.get("prep_hours"):
+            prep = "，安排準備時間（系統估）" if args["prep_hours"] == "auto" else f"，安排 {args['prep_hours']} 小時準備"
+        return f"在行事曆加入「{args.get('title', '')}」（{when} {time_label}{who}）{buffer}{prep}"
     if tool == "add_events":
         return f"把 {len(args.get('events') or [])} 個行程加入行事曆"
     if tool == "add_goal":
@@ -249,7 +277,10 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
                 return f"新增每週目標「{args.get('title', '')}」：{'每天' if n == 7 else f'每週 {n} 天'}、每次 {per * 60:g} 分鐘"
             return f"新增每週目標「{args.get('title', '')}」：每週 {args.get('weekly_hours', 3)} 小時"
         stages = "→".join(str(s.get("title") if isinstance(s, dict) else s) for s in args.get("stages") or [])
-        return (f"新增目標「{args.get('title', '')}」（{args.get('due', '')} 截止"
+        when = f"{args.get('due', '')} {args.get('due_time', '')}".strip()
+        if args.get("reminder_only"):
+            return f"只記「{args.get('title', '')}」的截止時間（{when}）"
+        return (f"新增目標「{args.get('title', '')}」（{when} 截止"
                 + (f"，共 {args['total_hours']} 小時" if args.get("total_hours") else "") + "）"
                 + (f"：{stages}" if stages else ""))
     if tool in ("update_event", "delete_event"):

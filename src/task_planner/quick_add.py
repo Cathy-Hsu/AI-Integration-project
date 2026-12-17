@@ -50,6 +50,11 @@ TASK_REPLY = re.compile(r"要做的事|要做|做完|寫完|完成|截止|期限
 PREP = re.compile(r"準備|讀|念|唸|複習|要考|想考|練")
 DEADLINE = re.compile(r"報告|作業|交|截止|期限|論文|專題|deadline", re.I)
 EXAM = re.compile(r"考|測驗|小考|期中|期末|多益|托福|檢定")
+EXAM_STATEMENT = re.compile(r"(?:要|會|將|得|準時)\s*考|期末考|期中考|考[^，,。]{1,24}(?:期末|期中)|考試|小考|測驗")
+PREPARATION_ONLY = re.compile(r"(?:準備|複習|讀|念|唸)\s*(?:[\d/ -]+的)?\s*(?:期末|期中|考|多益|托福)")
+AT_DEADLINE = re.compile(r"(?P<before>(?:截止|到期|繳交|交件)(?:時間)?\s*(?:是|為|在)?\s*[:：]?\s*)?"
+                         r"(?<!\d)(?P<time>(?:[01]?\d|2[0-3]):[0-5]\d)(?![\d:])(?P<after>\s*(?:前\s*)?(?:截止|到期|繳交|交件))?")
+NIGHT_MIDNIGHT = re.compile(r"晚上\s*(?:12|十二)\s*(?:點|時)")
 
 FILLER = re.compile(r"^(?:請|幫我|替我|麻煩|新增|加入|加上|安排|排進|排|我|要|有|會|去|參加|個|一個|的|在|是|之前|前|\s|，|,|：|:)+")
 
@@ -119,13 +124,13 @@ class Draft:
     missing: list[str] = field(default_factory=list)
     sure: bool = True  # 句型很明確（有時間、時數或「準備／交報告」）；聊天裡只接手有把握的句子，其餘交給助理
 
-    FIELDS = {"add_event": {"title", "kind", "date", "start", "end", "repeat", "weekday", "participants"},
-              "add_goal": {"title", "type", "due", "total_hours", "weekly_hours", "days_per_week"}}
+    FIELDS = {"add_event": {"title", "kind", "date", "start", "end", "repeat", "weekday", "participants", "time_pending", "prep_hours", "link_goal_id"},
+              "add_goal": {"title", "type", "due", "total_hours", "weekly_hours", "days_per_week", "due_time", "reminder_only"}}
     EXTRA = {"hint"}  # 只給追問用（例如使用者說「下午」但沒說幾點），不送進工具
     ASK = {"title": "要叫什麼名字？", "date": "是哪一天？", "time": "幾點到幾點？（例如 15:00-17:00、下午3點到5點）",
            "period": "是上午還是下午／晚上？", "due": "截止日是哪一天？", "intent": "要怎麼處理這件事？",
-           "length": "大概要多久？", "hours": "大概要花幾小時做？"}
-    HOURS = [("1", "1 小時"), ("2", "2 小時"), ("3", "3 小時"), ("4", "4 小時"), ("6", "6 小時"), ("auto", "讓系統估")]
+           "length": "大概要多久？", "hours": "大概要花幾小時做？", "due_midnight": "你說的晚上 12 點是哪一天的午夜？"}
+    HOURS = [("1", "1 小時"), ("2", "2 小時"), ("3", "3 小時"), ("4", "4 小時"), ("6", "6 小時"), ("auto", "幫我估")]
     AS_TASK = {"label": "這是要做的事（沒有固定時間）", "value": "goal"}
     LENGTHS = [(30, "30 分鐘"), (60, "1 小時"), (90, "1.5 小時"), (120, "2 小時"), (180, "3 小時")]
 
@@ -143,9 +148,18 @@ class Draft:
             q["choices"] = [{"label": label, "value": str(m)} for m, label in self.LENGTHS] + [self.AS_TASK]
         elif f == "time":
             q["choices"] = [self.AS_TASK]  # 其實是要在截止前完成的事：改排讀書時間
+            q["input"] = "text"
         elif f == "hours":
-            q["text"] = f"「{self.args.get('title', '')}」{_md(self.args.get('due', ''))} 截止，{self.ASK[f]}"
+            time = self.args.get("due_time")
+            midnight = "（前一天晚上跨到這天的那一刻）" if time == "00:00" else ""
+            when = f"{_md(self.args.get('due', ''))} {time or ''}".strip()
+            q["text"] = f"「{self.args.get('title', '')}」{when} 截止{midnight}，{self.ASK[f]}"
             q["choices"] = [{"label": label, "value": v} for v, label in self.HOURS]
+            q["choices"] += [{"label": "只記截止", "value": "reminder"}]
+            q["input"] = "text"
+        elif f == "due_midnight":
+            day = date.fromisoformat(self.args["due"])
+            q["choices"] = [{"label": f"{_md((day + timedelta(days=i)).isoformat())} 00:00", "value": str(i)} for i in (0, 1)]
         elif f == "period":
             s, e = self.args.get("start", ""), self.args.get("end", "")
             q["choices"] = [{"label": f"上午 {s}–{e}", "value": "am"},
@@ -158,6 +172,9 @@ class Draft:
             q["input"] = "date"
         else:
             q["input"] = "text"
+        if f in ("time", "length") and self.args.get("kind") == "exam":
+            q["choices"] = [c for c in q["choices"] if c != self.AS_TASK]
+            q["choices"].append({"label": "時間待補", "value": "pending"})
         return q
 
     def summary(self) -> str:
@@ -182,9 +199,15 @@ class Draft:
         value = str(value or "").strip()
         a = dict(self.args)
         rest = self.missing[1:]
+        if f in ("time", "length") and value == "pending" and a.get("kind") == "exam":
+            a.pop("start", None)
+            a.pop("end", None)
+            return Draft(self.action, {**a, "time_pending": True}, rest)
         if f in ("time", "length") and (value == "goal" or TASK_REPLY.search(value)):
             return self._as_task(value, today)
         if f == "hours":
+            if value == "reminder":
+                return Draft(self.action, {**a, "reminder_only": True}, rest)
             if value != "auto":
                 try:
                     hours = _num(value.replace("小時", "").strip())
@@ -194,6 +217,11 @@ class Draft:
                     raise ValueError("時數要在 0.5～300 小時之間。")
                 a["total_hours"] = round(hours * 2) / 2
             return Draft(self.action, a, rest)
+        if f == "due_midnight":
+            if value not in ("0", "1"):
+                raise ValueError("請選擇截止的那一刻。")
+            a["due"] = (date.fromisoformat(a["due"]) + timedelta(days=int(value))).isoformat()
+            return Draft(self.action, {**a, "due_time": "00:00"}, rest)
         if f == "period":
             if value not in ("am", "pm"):
                 raise ValueError("請選上午或下午。")
@@ -390,26 +418,59 @@ class QuickAddParser:
         if sm.WEEKDAY.search(text):
             return self._weekly_event(text)
         day, day_text = self.find_date(text)
-        span = self.time_span(text)
+        is_exam = bool(EXAM_STATEMENT.search(text) and not PREPARATION_ONLY.search(text))
+        subject = GOAL_EFFORT.sub("", text)
+        span = self.time_span(subject if is_exam else text)
         if not day and not span:
             return None
+        hours = LENGTH.search(text)
+        total = _num(hours[1]) * (1 if hours[2].lower() in ("小時", "hr", "h") else 1 / 60) if hours else None
+        effort = (round(total * 2) / 2 or 0.5) if total else None
+        cutoff_marker = re.search(r"截止|到期|繳交|交件", text)
+        explicit_due = next((m for m in AT_DEADLINE.finditer(text) if m["before"] or m["after"] or cutoff_marker and not span), None)
+        midnight = cutoff_marker and NIGHT_MIDNIGHT.search(text)
+        if day and (explicit_due or midnight or re.search(r"作業|報告|論文|專題|交件", text) and re.search(r"截止|繳交|到期|要交|前交", text)):
+            title_text = text[:explicit_due.start()] + " " + text[explicit_due.end():] if explicit_due else text
+            if midnight:
+                title_text = NIGHT_MIDNIGHT.sub(" ", title_text)
+            title_text = re.sub(r"(?:是|將在|需要在|在|要於)?\s*(?:截止|到期|繳交|交件)\s*(?:時間|是|為|在)?", " ", title_text)
+            title = self._title(GOAL_EFFORT.sub("", title_text), day_text).rstrip("是會於 ")
+            args = {"title": title, "type": "deadline", "due": day.isoformat()}
+            if explicit_due:
+                args["due_time"] = explicit_due["time"].zfill(5)
+            if effort:
+                args["total_hours"] = effort
+            return Draft("add_goal", args, [f for f, gap in (("title", not title), ("due_midnight", midnight), ("hours", not effort)) if gap])
+        if day and not span and is_exam:
+            title = self._title(subject, day_text, goal=True)
+            args = {"title": title, "kind": "exam", "date": day.isoformat()}
+            if effort:
+                args["prep_hours"] = f"{effort:g}"
+            single = SINGLE.search(subject)
+            field = "time"
+            if single and (single["m"] is not None or single["p"]):
+                minute = 30 if single["m2"] == "半" else int(single["m"] or single["m2"] or 0)
+                start = self._clock(sm._number(single["h"]), minute, single["p"])
+                if start is not None:
+                    args["start"], field = _hhmm(start), "length"
+            return Draft("add_event", args, [*(["title"] if not title else []), field])
         if span:
             if sm.CALENDAR_OPT_OUT.search(text):
                 return None
-            title = self._title(text, day_text)
+            title = self._title(GOAL_EFFORT.sub("", text), day_text)
             start, end, ambiguous = span
             kind = "exam" if EXAM.search(title) and not PREP.search(title) else "event"
             args = {"title": title, "kind": kind, "date": day.isoformat() if day else "", "start": start, "end": end}
+            if kind == "exam" and effort and GOAL_EFFORT.search(text):
+                args["prep_hours"] = f"{effort:g}"
             missing = [f for f, gap in (("title", not title), ("date", not day), ("period", ambiguous)) if gap]
             return Draft("add_event", args, missing)
         # 有日期、沒有時間：可能是目標（準備、交報告），也可能是行程（只是忘了寫時間）
-        hours = LENGTH.search(text)
-        total = _num(hours[1]) * (1 if hours[2] in ("小時", "hr", "h", "H") else 1 / 60) if hours else None
         is_goal = bool(PREP.search(text) or DEADLINE.search(text) or total)
         title = self._title(GOAL_EFFORT.sub("", text) if is_goal else text, day_text, goal=is_goal)
         args = {"title": title, "type": "deadline", "due": day.isoformat()}
-        if total:
-            args["total_hours"] = round(total * 2) / 2 or 0.5
+        if effort:
+            args["total_hours"] = effort
         missing = ["title"] if not title else []
         if is_goal:
             return Draft("add_goal", args, missing)
@@ -505,12 +566,12 @@ class PlanExtractor:
             "每一項三選一：\n"
             "1. 時間固定的事（考試、Demo、驗收、上課、約會）：{\"type\":\"event\",\"title\":\"…\",\"kind\":\"exam 或 event\","
             "\"date\":\"YYYY-MM-DD\",\"start\":\"HH:MM 或 null\",\"end\":\"HH:MM 或 null\",\"hint\":\"沒講幾點時，原文的時段字（例如 下午），否則空字串\","
-            "\"with\":[\"原文提到一起參加的人名，沒有就空陣列\"]}\n"
-            "2. 要花時間準備或完成、沒有固定時間的事（讀書、做系統、寫紀錄表／報告／作業／心得／故事）：{\"type\":\"goal\",\"title\":\"…\",\"due\":\"YYYY-MM-DD\",\"hours\":數字或 null}\n"
+            "\"with\":[\"原文提到一起參加的人名，沒有就空陣列\"],\"prep_hours\":考試讀書時數或 null}\n"
+            "2. 要花時間準備或完成、沒有固定時間的事（讀書、做系統、寫紀錄表／報告／作業／心得／故事）：{\"type\":\"goal\",\"title\":\"…\",\"due\":\"YYYY-MM-DD\",\"due_time\":\"明講的截止 HH:MM 或 null\",\"hours\":數字或 null}\n"
             "3. 沒有期限、每天或每週固定做的習慣（每天運動 30 分鐘、每週跑步 3 次）：{\"type\":\"habit\",\"title\":\"…\","
             "\"days_per_week\":1 到 7 或 null（每天＝7；只說每週幾小時就填 null）,\"minutes\":每次幾分鐘或 null,\"weekly_hours\":一週總時數或 null}\n"
             "規則：說「某天要交／要寫／要做」某份東西（紀錄表、報告、作業、故事）是 goal，那天是 due，不是 event；日期一定從對照表抄；使用者沒說的時間填 null，不要自己猜；「早九」是 09:00 開始、「中午」是 12:00 開始；"
-            "「再下個禮拜一」的「再」是「然後」，等於下週一，寫「下下週」才是下下週；同一句話接在某天後面的事都是那一天；要考試又說要讀幾小時，就同時列 event 和 goal（goal 的 due 是考試那天）；"
+            "「再下個禮拜一」的「再」是「然後」，等於下週一，寫「下下週」才是下下週；同一句話接在某天後面的事都是那一天；要考試又說要讀幾小時時，只列一項 exam event，把讀書時數寫在 prep_hours；"
             "同一天用「跟、和、還有」連在一起的事合成一項（例如「教學伴後測紀錄表跟生命故事」是一項）；"
             "title 最多 40 字，只留事項名稱，保留科目和括號內的章節。日期時間、估計用語及所需時數放在各自欄位；"
             "例如『要考作業系統期末(CH7、8、9)，應該需要讀 8 小時』的 goal.title 是『作業系統期末(CH7、8、9)』，hours 是 8。最多 8 項。\n"
@@ -554,13 +615,17 @@ class PlanExtractor:
                 title = EXAM_GOAL_PREFIX.sub("", GOAL_EFFORT.sub("", title))[:40]
                 due = self._iso(raw.get("due"))
                 args: dict[str, Any] = {"title": title, "type": "deadline", "due": due or ""}
+                due_time = str(raw.get("due_time") or "")
+                if self.TIME.fullmatch(due_time):
+                    args["due_time"] = due_time
                 try:
                     hours = float(raw.get("hours"))
                     if 0.5 <= hours <= 300:
                         args["total_hours"] = round(hours * 2) / 2
                 except (TypeError, ValueError):
                     pass
-                d = Draft("add_goal", args, [f for f, gap in (("title", not title), ("due", not due)) if gap])
+                d = Draft("add_goal", args, [f for f, gap in (("title", not title), ("due", not due),
+                          ("hours", "total_hours" not in args and (due_time or DEADLINE.search(title)))) if gap])
             elif raw.get("type") == "habit":
                 d = self._habit(title[:40], raw)
                 if not d:
@@ -574,6 +639,13 @@ class PlanExtractor:
                 end = end if self.TIME.match(end) and start and end > start else ""
                 kind = "exam" if raw.get("kind") == "exam" or EXAM.search(title) and not PREP.search(title) else "event"
                 args = {"title": title, "kind": kind, "date": day or ""}
+                if kind == "exam":
+                    try:
+                        hours = float(raw.get("prep_hours"))
+                        if 0.5 <= hours <= 300:
+                            args["prep_hours"] = f"{round(hours * 2) / 2:g}"
+                    except (ValueError, TypeError):
+                        pass
                 if start:
                     args["start"] = start
                 if end:

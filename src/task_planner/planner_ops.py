@@ -143,14 +143,19 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
     kind = str(raw.get("kind") or "event")
     if kind not in core.EVENT_KINDS:
         raise ValueError(f"kind 必須是 {list(core.EVENT_KINDS)}（課、考試、活動）")
-    start, end = _span(raw.get("start"), raw.get("end"))
+    pending = raw.get("time_pending") is True
+    if pending and (kind != "exam" or raw.get("repeat") == "weekly"):
+        raise ValueError("只有單次考試可以先保留日期，時間待補。")
+    start, end = ("", "") if pending else _span(raw.get("start"), raw.get("end"))
     e: dict[str, Any] = {"title": _title(raw.get("title")), "kind": kind, "start": start, "end": end,
                          "place": str(raw.get("place") or "").strip()[:40],
                          "participants": _participants(raw.get("participants") or []),
                          "priority": _priority(raw.get("priority") or "normal"),
                          "notes": str(raw.get("notes") or "").strip()[:300]}
     buffer = _whole_number(raw.get("buffer_minutes", 0), 0, 180, "行程後保留的分鐘數")
-    if buffer:
+    if pending:
+        e["time_pending"] = True
+    elif buffer:
         e["buffer_minutes"] = buffer
     repeat = raw.get("repeat") or "none"
     if repeat not in ("none", "weekly"):
@@ -171,14 +176,45 @@ def build_event(data: dict | None, raw: dict[str, Any]) -> dict:
 
 def add_event(data: dict, title: str, kind: str = "event", date: str = "", start: str = "", end: str = "",
               weekday: int | None = None, place: str = "", participants: list[str] | None = None,
-              priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0) -> str:
+              priority: str = "normal", notes: str = "", repeat: str = "none", buffer_minutes: int = 0,
+              time_pending: bool = False, prep_hours: str = "", link_goal_id: str = "") -> str:
     e = build_event(data, {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
                            "place": place, "participants": participants or [], "priority": priority, "notes": notes,
-                           "repeat": repeat, "buffer_minutes": buffer_minutes})
+                           "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending})
+    if kind == "exam" and "date" in e and any(
+        old["kind"] == "exam" and old.get("date") == e["date"] and old["title"] == e["title"]
+        and (old.get("time_pending") or e.get("time_pending") or old["start"] == e["start"])
+        for old in data["events"]
+    ):
+        raise ValueError("這場考試已在行事曆，請開啟原本的考試補時間或連結目標。")
     e = {"id": _new_id(data, "e"), **e}
+    _sync_exam_goal(data, e, prep_hours, link_goal_id)
     data["events"].append(e)
     when = f"每週{core.WEEKDAYS[e['weekday']]}" if core.is_weekly(e) else core.md(e["date"])
-    return f"已加入行事曆 {e['id']}「{e['title']}」（{when} {e['start']}–{e['end']}）。"
+    time_label = "時間待補" if e.get("time_pending") else f"{e['start']}–{e['end']}"
+    return f"已加入行事曆 {e['id']}「{e['title']}」（{when} {time_label}）。"
+
+
+def _sync_exam_goal(data: dict, event: dict, prep_hours: str = "", link_goal_id: str = "") -> None:
+    linked = next((g for g in data["goals"] if g.get("exam_event_id") == event["id"]), None)
+    if event["kind"] != "exam" or "date" not in event:
+        if prep_hours or link_goal_id or linked:
+            raise ValueError("讀書目標只能連結到單次考試。")
+        return
+    if prep_hours and (link_goal_id or linked):
+        raise ValueError("這場考試只能連結一個讀書目標。")
+    goal = find_goal(data, link_goal_id) if link_goal_id else linked
+    if goal is not None:
+        if linked and goal is not linked:
+            raise ValueError("這場考試已經連結讀書目標。")
+        if goal["type"] != "deadline" or goal.get("reminder_only") or goal.get("exam_event_id") not in (None, event["id"]):
+            raise ValueError("請選尚未連結考試的讀書目標。")
+        _move_goal_due(goal, core.parse_date(event["date"]))
+        goal.update(exam_event_id=event["id"], fixed_due=True, kind="exam", due_time=event["start"])
+    elif prep_hours:
+        hours = None if prep_hours == "auto" else _hours(prep_hours, 0.5, 300, "準備時數")
+        add_goal(data, event["title"], due=event["date"], due_time=event["start"], total_hours=hours, kind="exam")
+        data["goals"][-1]["exam_event_id"] = event["id"]
 
 
 def add_events(data: dict, events: list[dict[str, Any]]) -> str:
@@ -204,17 +240,21 @@ def update_event(data: dict, event_id: str, title: str | None = None, kind: str 
                  date: str | None = None, start: str | None = None, end: str | None = None,
                  weekday: int | None = None, place: str | None = None, participants: list[str] | None = None,
                  priority: str | None = None, notes: str | None = None, repeat: str | None = None,
-                 buffer_minutes: int | None = None) -> str:
+                 buffer_minutes: int | None = None, time_pending: bool | None = None,
+                 prep_hours: str = "", link_goal_id: str = "") -> str:
     e = find_event(data, event_id)
     if e.get("block_range_id"):
         raise ValueError("請到「什麼時候可以讀書」修改這段不能讀書的日期與行程名稱。")
     raw = {**e}
     for k, v in {"title": title, "kind": kind, "date": date, "start": start, "end": end, "weekday": weekday,
                  "place": place, "participants": participants, "priority": priority, "notes": notes,
-                 "repeat": repeat, "buffer_minutes": buffer_minutes}.items():
+                 "repeat": repeat, "buffer_minutes": buffer_minutes, "time_pending": time_pending}.items():
         if v is not None:
             raw[k] = v
+    if time_pending is None and (start and end or kind is not None and kind != "exam"):
+        raw["time_pending"] = False
     new = build_event(data, raw)
+    _sync_exam_goal(data, {"id": e["id"], **new}, prep_hours, link_goal_id)
     e.clear()
     e.update({"id": raw["id"], **new})
     return f"已更新 {e['id']}「{e['title']}」。"
@@ -250,6 +290,9 @@ def delete_event(data: dict, event_id: str) -> str:
         set_blocked_ranges(data, ranges)
         return f"已取消「{e['title']}」與這段不能讀書的日期。"
     data["events"].remove(e)
+    for goal in data["goals"]:
+        if goal.get("exam_event_id") == e["id"]:
+            goal.pop("exam_event_id")
     data.get("reschedule_proposals", {}).pop(e["id"], None)
     return f"已從行事曆刪除「{e['title']}」。"
 
@@ -313,7 +356,8 @@ def estimate_goal(data: dict, title: str, kind: str | None, scope: str, familiar
 def add_goal(data: dict, title: str, type: str = "deadline", due: str = "", total_hours: float | None = None,
              weekly_hours: float | None = None, priority: str = "normal", notes: str = "",
              stages: list[Any] | None = None, fixed_due: bool | None = None, kind: str | None = None,
-             scope: str = "", familiarity: str = "normal", days_per_week: int | None = None) -> str:
+             scope: str = "", familiarity: str = "normal", days_per_week: int | None = None,
+             due_time: str = "", reminder_only: bool = False) -> str:
     if type not in core.GOAL_TYPES:
         raise ValueError("type 必須是 deadline（有截止日）或 weekly（每週目標）")
     g: dict[str, Any] = {"id": _new_id(data, "g"), "title": _title(title), "type": type,
@@ -321,7 +365,9 @@ def add_goal(data: dict, title: str, type: str = "deadline", due: str = "", tota
     t = today(data)
     if type == "deadline":
         due_d = core.parse_date(due)
-        if due_d <= t:
+        if due_time:
+            g["due_time"] = core.check_time(due_time)
+        if due_d < t or (due_d == t and not (reminder_only or core.minutes(due_time or "00:00") > (core.now_minute(data["settings"]) or 0))):
             raise ValueError("截止日要在今天之後。")
         g["due"] = due_d.isoformat()
         g["kind"] = _kind(kind, g["title"])
@@ -332,17 +378,25 @@ def add_goal(data: dict, title: str, type: str = "deadline", due: str = "", tota
         g["total_hours"] = _hours(total_hours if total_hours is not None else default, 0.5, 300, "total_hours")
         # 考試類的日期通常改不了（多益、期中考），每週回顧就不會建議延後
         g["fixed_due"] = bool(g["kind"] == "exam" if fixed_due is None else fixed_due)
+        if reminder_only:
+            g.update(reminder_only=True, total_hours=0)
         if days_per_week:
             raise ValueError("「每週幾天」只能用在每週目標。")
     else:
+        if due_time or reminder_only:
+            raise ValueError("每週目標沒有截止時間。")
         g["weekly_hours"] = _hours(weekly_hours if weekly_hours is not None else 3, 0.5, 40, "weekly_hours")
         _set_days(g, days_per_week)
-    g["stages"] = _stages(stages, g, t, data.get("history"))
+    # 有截止日的目標一律分階段（沒給就依範圍章節或範本自動分），之後排程會把階段對齊到實際時段
+    g["stages"] = _stages(stages, g, t, data.get("history")) if type == "deadline" and not reminder_only and due_d > t else []
     data["goals"].append(g)
     if type == "weekly":
         return f"已新增每週目標 {g['id']}「{g['title']}」：{weekly_text(g)}。"
+    when = f"{core.md(g['due'])} {due_time}".strip()
+    if reminder_only:
+        return f"已記下「{g['title']}」的截止時間（{when}）。"
     names = "→".join(s["title"] for s in g["stages"])
-    return f"已新增目標 {g['id']}「{g['title']}」（{core.md(g['due'])} 截止，共 {g['total_hours']:g} 小時）：{names}。"
+    return f"已新增目標 {g['id']}「{g['title']}」（{when} 截止，共 {g['total_hours']:g} 小時）" + (f"：{names}。" if names else "。")
 
 
 def _set_days(g: dict, days: Any) -> None:
@@ -372,8 +426,15 @@ def update_goal(data: dict, goal_id: str, title: str | None = None, due: str | N
                 total_hours: float | None = None, weekly_hours: float | None = None, priority: str | None = None,
                 notes: str | None = None, done: bool | None = None, fixed_due: bool | None = None,
                 kind: str | None = None, scope: str | None = None, familiarity: str | None = None,
-                days_per_week: int | None = None) -> str:
+                days_per_week: int | None = None, due_time: str | None = None) -> str:
     g = find_goal(data, goal_id)
+    if g.get("exam_event_id") and ((due is not None and due != g["due"]) or
+                                   (due_time is not None and due_time != g.get("due_time", ""))):
+        raise ValueError("請在行事曆修改連結的考試時間。")
+    if due_time is not None:
+        if g["type"] != "deadline":
+            raise ValueError("每週目標沒有截止時間。")
+        g["due_time"] = core.check_time(due_time) if due_time else ""
     if kind is not None and g["type"] == "deadline":
         g["kind"] = _kind(kind, g["title"])
         g["fixed_due"] = g["kind"] == "exam" if fixed_due is None else g.get("fixed_due", False)
@@ -414,17 +475,23 @@ def update_goal(data: dict, goal_id: str, title: str | None = None, due: str | N
             g["total_hours"] = _hours(total_hours, 0.5, 300, "total_hours")
         if due is not None and due != g["due"]:
             due_d = core.parse_date(due)
-            if due_d <= today(data):
+            if due_d < today(data) or (due_d == today(data) and not (g.get("due_time") or g.get("reminder_only"))):
                 raise ValueError("截止日要在今天之後。")
-            old_last = core.parse_date(g["due"]) - timedelta(days=1)
-            g["due"] = due_d.isoformat()
-            if g.get("stages"):  # 截止日改了：最後一個階段跟著延伸或縮短
-                last = (due_d - timedelta(days=1)).isoformat()
-                if g["stages"][-1]["end"] == old_last.isoformat() or g["stages"][-1]["end"] > last:
-                    g["stages"][-1]["end"] = max(last, g["stages"][-1]["start"])
-                for s in g["stages"]:
-                    s["start"], s["end"] = min(s["start"], last), min(s["end"], last)
+            _move_goal_due(g, due_d)
     return f"已更新目標「{g['title']}」。"
+
+
+def _move_goal_due(goal: dict, due: date) -> None:
+    if goal["due"] == due.isoformat():
+        return
+    old_last = (core.parse_date(goal["due"]) - timedelta(days=1)).isoformat()
+    goal["due"] = due.isoformat()
+    if stages := goal.get("stages"):
+        last = (due - timedelta(days=1)).isoformat()
+        if stages[-1]["end"] == old_last or stages[-1]["end"] > last:
+            stages[-1]["end"] = max(last, stages[-1]["start"])
+        for stage in stages:
+            stage["start"], stage["end"] = min(stage["start"], last), min(stage["end"], last)
 
 
 def delete_goal(data: dict, goal_id: str) -> str:
@@ -449,7 +516,15 @@ def set_goal_stages(data: dict, goal_id: str, stages: list[Any], sync_total: boo
     g = find_goal(data, goal_id)
     if g["type"] == "weekly":
         raise ValueError("每週目標不分階段。")
+    if sync_total and isinstance(stages, list) and stages and all(isinstance(s, dict) and s.get("hours") for s in stages):
+        # 在編輯畫面改階段：總時數＝各階段時數加總（先改，自動分配日期時才會照使用者填的時數）
+        g["total_hours"] = _hours(max(0.5, sum(float(s["hours"]) for s in stages)), 0.5, 300, "total_hours")
     g["stages"] = _stages(stages, g, today(data), data.get("history"))
+    done_titles = {str(r.get("title") or "").strip() for r in stages if isinstance(r, dict) and r.get("done")} \
+        if isinstance(stages, list) else set()
+    for st in g["stages"]:  # 自動分配日期時保留「已讀完」的勾
+        if st["title"] in done_titles:
+            st["done"] = True
     _credit_done_stages(data, g)
     if sync_total:
         g["total_hours"] = _hours(max(0.5, sum(s["hours"] for s in g["stages"])), 0.5, 300, "total_hours")
@@ -617,10 +692,10 @@ def _makeup_slot(data: dict, source: dict, length: int, slot: dict, another_day:
         raise ValueError("補排日期需在今天到未來兩週內。")
     if another_day and d.isoformat() <= source["date"]:
         raise ValueError("重複排程請補排到原日期之後的其他日期。")
-    if g["type"] == "deadline" and d >= core.parse_date(g["due"]):
-        raise ValueError("補排需在目標截止日之前，請先調整日期或目標。")
     start = core.minutes(core.check_time(slot.get("start", "")))
     end = start + length
+    if end > core.deadline_end(g, d.isoformat()):
+        raise ValueError("補排需在目標截止時間之前，請先調整日期或目標。")
     if not core.within_study_window(st, d, start, end) or end > 24 * 60:
         raise ValueError("選定時段不在可讀書的時間內。")
     floor = core.now_minute(st) if d == t else None
@@ -1067,7 +1142,7 @@ def _import_clashes(data: dict, e: dict) -> list[str]:
     s, t = core.minutes(e["start"]), core.minutes(e["end"])
     out = []
     for x in data["events"]:
-        if {x["kind"], e["kind"]} in ({"class"}, {"class", "exam"}):
+        if x.get("time_pending") or {x["kind"], e["kind"]} in ({"class"}, {"class", "exam"}):
             continue
         same_day = core.occurs_on(x, core.parse_date(e["date"])) if e.get("date") else x.get("weekday") == e.get("weekday")
         if same_day and core.minutes(x["start"]) < t and s < core.minutes(x["end"]):

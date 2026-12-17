@@ -57,15 +57,12 @@ class ParserTest(unittest.TestCase):
         d = d.answer("period", "pm", WED)
         self.assertEqual(d.tool_args()["start"], "15:00")
 
-    def test_exam_without_time_asks_intent_then_time(self):
+    def test_exam_without_time_can_be_left_pending(self):
         d = self.p.parse("12/25 期末考")
-        self.assertFalse(d.sure)
-        self.assertEqual(d.missing, ["intent"])
-        goal = d.answer("intent", "goal", WED)
-        self.assertEqual((goal.action, goal.tool_args()["due"]), ("add_goal", "2026-12-25"))
-        ev = d.answer("intent", "event", WED)
-        self.assertEqual(ev.missing, ["time"])
-        ev = ev.answer("time", "9:00-11:00", WED)
+        self.assertTrue(d.sure)
+        self.assertEqual(d.missing, ["time"])
+        self.assertTrue(d.answer("time", "pending", WED).tool_args()["time_pending"])
+        ev = d.answer("time", "9:00-11:00", WED)
         self.assertEqual(ev.tool_args(), {"title": "期末考", "kind": "exam", "date": "2026-12-25",
                                           "start": "09:00", "end": "11:00"})
 
@@ -190,13 +187,60 @@ class ChatFastPathTest(unittest.TestCase):
         def check(client):
             r = client.post("/api/chat", json={"message": message}).json()
             self.assertIs(r["llm"], False)
-            item, = r["pending"]
-            self.assertEqual(item["tool"], "add_goal")
+            self.assertEqual(r["draft"]["missing"], ["time"])
+            preview = client.post("/api/quick", json={"draft": r["draft"], "field": "time", "value": "pending"}).json()
+            item, = preview["pending"]
+            self.assertEqual(item["tool"], "add_event")
             self.assertEqual(item["args"]["title"], "作業系統期末(CH7、8、9、10、16)")
-            self.assertEqual(item["args"]["due"], day(14))
-            self.assertEqual(item["args"]["total_hours"], 8)
+            done = client.post("/api/confirm", json={"id": item["id"], "approve": True}).json()
+            self.assertTrue(done["verified"], done)
+            event, = done["state"]["events"]
+            goal, = done["state"]["goals"]
+            self.assertTrue(event["time_pending"])
+            self.assertEqual((goal["exam_event_id"], goal["due"], goal["total_hours"]), (event["id"], day(14), 8))
 
         self.run_app(blank(), check)
+
+    def test_assignment_preserves_midnight_and_offers_reminder(self):
+        def check(client):
+            r = client.post("/api/chat", json={"message": "我巨量資料概論作業是下禮拜四00:00截止"}).json()
+            d = r["draft"]
+            self.assertEqual((d["args"]["title"], d["args"]["due"], d["args"]["due_time"]),
+                             ("巨量資料概論作業", day(10), "00:00"))
+            self.assertEqual(d["question"]["field"], "hours")
+            self.assertIn("auto", [c["value"] for c in d["question"]["choices"]])
+            preview = client.post("/api/quick", json={"draft": d, "field": "hours", "value": "reminder"}).json()
+            item, = preview["pending"]
+            done = client.post("/api/confirm", json={"id": item["id"], "approve": True}).json()
+            self.assertTrue(done["verified"], done)
+            goal, = done["state"]["goals"]
+            self.assertEqual((goal["due_time"], goal["reminder_only"]), ("00:00", True))
+            self.assertFalse(done["state"]["sessions"])
+        self.run_app(blank(), check)
+
+    def test_manual_exam_links_and_moves_existing_goal(self):
+        data = blank()
+        ops.apply(data, "add_goal", {"title": "讀計概", "due": day(14), "total_hours": 2})
+        goal_id = data["goals"][0]["id"]
+        args = {"title": "計概期末", "kind": "exam", "date": day(10), "time_pending": True, "link_goal_id": goal_id}
+        self.assertTrue(ops.check_event(data, args)["valid"])
+        ops.apply(data, "add_event", args)
+        event, = data["events"]
+        goal, = data["goals"]
+        self.assertEqual((goal["id"], goal["exam_event_id"], goal["due"]), (goal_id, event["id"], day(10)))
+        ops.apply(data, "update_event", {"event_id": event["id"], "date": day(11),
+                                        "start": "09:00", "end": "10:00", "time_pending": False})
+        self.assertEqual((goal["due"], goal["due_time"]), (day(11), "09:00"))
+        self.assertTrue(all(s["date"] < day(11) or s["date"] == day(11) and s["end"] <= "09:00" for s in data["sessions"]))
+
+    def test_timed_deadline_cuts_off_study_slots_on_due_day(self):
+        for cutoff, expected in (("00:00", []), ("10:00", ["10:00"])):
+            with self.subTest(cutoff=cutoff):
+                data = blank()
+                data["settings"]["blocked_dates"] = [day(0)]
+                data["settings"]["weekday_windows"] = [["09:00", "12:00"]]
+                ops.apply(data, "add_goal", {"title": "作業", "due": day(1), "due_time": cutoff, "total_hours": 2})
+                self.assertEqual([s["end"] for s in data["sessions"]], expected)
 
     def test_dotted_evening_meeting_is_previewed_and_added_to_calendar(self):
         message = "明天晚上9.-10.要開會討論人工智能增強軟體工程，跟許、蘇、高"
