@@ -161,8 +161,10 @@ LOCAL_HOSTS = ("127.0.0.1", "localhost", "[::1]")
 
 
 def allowed_hosts() -> tuple[str, ...]:
-    """本機三個名稱，加上 .env 的 ALLOWED_HOSTS（逗號分隔，部署後的網域）。"""
-    extra = tuple(h.strip().lower() for h in os.getenv("ALLOWED_HOSTS", "").split(",") if h.strip())
+    """本機三個名稱，加上 .env 的 ALLOWED_HOSTS（逗號分隔，部署後的網域）。
+    在 Render 上會自動加入 Render 給的網址（RENDER_EXTERNAL_HOSTNAME），不用手動設定。"""
+    names = os.getenv("ALLOWED_HOSTS", "").split(",") + [os.getenv("RENDER_EXTERNAL_HOSTNAME", "")]
+    extra = tuple(h.strip().lower() for h in names if h.strip())
     return LOCAL_HOSTS + extra
 
 

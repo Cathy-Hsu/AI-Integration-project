@@ -6,7 +6,6 @@ services:
     region: singapore
     buildCommand: python -m pip install -r requirements-app.txt
     startCommand: python src/task_planner/planner_web.py
-    healthCheckPath: /
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.16"
