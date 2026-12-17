@@ -408,7 +408,9 @@ class PlannerHost:
             self.chat_history = self.chat_history[-HISTORY_MESSAGES:]
             return {"reply": reply, "trace": [], "pending": [], "request_id": rid}
         event = schedule_memory.parse_dated_event(message, core.parse_date(today))
-        if event and not agents.NEGATED.search(message):
+        if event and not agents.NEGATED.search(message) and not quick_add.QuickAddParser.many(schedule_memory.normalize(message)):
+            if quick_add.EXAM.search(event["title"]) and not quick_add.PREP.search(event["title"]):
+                event["kind"] = "exam"
             rid = agents.AuditLog.new_request_id()
             self.audit.record(rid, "Guard", "classify_intent", "command", prompt=message)
             async with self.busy:

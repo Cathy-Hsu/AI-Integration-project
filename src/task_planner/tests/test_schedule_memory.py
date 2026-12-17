@@ -36,6 +36,16 @@ class ScheduleMemoryTest(unittest.TestCase):
                      "下週一12:30-12:00要專題驗收", "每週一12:00-12:30要專題驗收"]:
             self.assertIsNone(memory.parse_dated_event(text, today), text)
 
+    def test_dated_meeting_accepts_dotted_hours_with_or_without_a_request(self):
+        today = date(2026, 12, 17)
+        message = "明天晚上9.-10.要開會，跟許、蘇、高"
+        expected = {"title": "開會", "date": "2026-12-18", "start": "21:00", "end": "22:00",
+                    "participants": ["許", "蘇", "高"]}
+        self.assertEqual(memory.parse_dated_event(message, today), expected)
+        self.assertEqual(memory.parse_dated_event(f"幫我登記：{message}", today), expected)
+        self.assertIsNone(memory.parse_dated_event(message.replace("晚上", ""), today))
+        self.assertIsNone(memory.parse_dated_event(f"{message}，只記筆記", today))
+
     def test_traditional_and_simplified_examples_have_same_weekday_and_24h_times(self):
         expected = {"title": "讀書會", "kind": "event", "repeat": "weekly", "weekday": 2, "start": "15:00", "end": "17:00"}
         for text in ["幫我記得我每個禮拜三下午3~5點有讀書會", "每个礼拜三下午3~5点有读书会",

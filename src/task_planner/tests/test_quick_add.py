@@ -184,6 +184,41 @@ class ChatFastPathTest(unittest.TestCase):
             self.assertEqual(done["state"]["goals"][0]["total_hours"], 20)
         self.run_app(data, check)
 
+    def test_exam_goal_keeps_chapters_and_separates_estimated_hours(self):
+        message = "我下下禮拜一要考作業系統期末(CH7、8、9、10、16），應該需要讀8個小時"
+
+        def check(client):
+            r = client.post("/api/chat", json={"message": message}).json()
+            self.assertIs(r["llm"], False)
+            item, = r["pending"]
+            self.assertEqual(item["tool"], "add_goal")
+            self.assertEqual(item["args"]["title"], "作業系統期末(CH7、8、9、10、16)")
+            self.assertEqual(item["args"]["due"], day(14))
+            self.assertEqual(item["args"]["total_hours"], 8)
+
+        self.run_app(blank(), check)
+
+    def test_dotted_evening_meeting_is_previewed_and_added_to_calendar(self):
+        message = "明天晚上9.-10.要開會討論人工智能增強軟體工程，跟許、蘇、高"
+
+        def check(client):
+            preview = client.post("/api/chat", json={"message": message}).json()
+            item, = preview["pending"]
+            self.assertEqual(item["tool"], "add_event")
+            self.assertEqual(item["args"], {
+                "title": "開會討論人工智能增強軟體工程", "date": day(1),
+                "start": "21:00", "end": "22:00", "participants": ["許", "蘇", "高"],
+            })
+            self.assertEqual(preview["state"]["events"], [])
+            self.assertEqual(preview["state"]["notes"], [])
+            confirmed = client.post("/api/confirm", json={"id": item["id"], "approve": True}).json()
+            self.assertTrue(confirmed["verified"], confirmed)
+            event, = confirmed["state"]["events"]
+            self.assertEqual((event["date"], event["start"], event["end"]), (day(1), "21:00", "22:00"))
+            self.assertEqual(event["participants"], ["許", "蘇", "高"])
+
+        self.run_app(blank(), check)
+
     def test_pending_goal_can_be_edited_before_confirm(self):
         data = blank()
 
@@ -343,7 +378,7 @@ class ChatFastPathTest(unittest.TestCase):
         data = blank()  # 今天 2026-12-07（週一）
         items = {"items": [
             {"type": "event", "title": "計概期末考", "kind": "exam", "date": day(4), "start": "09:00", "end": None},
-            {"type": "goal", "title": "讀計概", "due": day(4), "hours": 4},
+            {"type": "goal", "title": "考計概期末，應該需要讀 4 小時", "due": day(4), "hours": 4},
             {"type": "event", "title": "系統Demo", "date": day(4), "start": None, "end": None, "hint": "下午"},
             {"type": "event", "title": "專題驗收", "date": day(7), "start": "12:00", "end": "13:00"},
             {"type": "goal", "title": "做驗收系統", "due": day(7), "hours": 6}]}
@@ -363,6 +398,7 @@ class ChatFastPathTest(unittest.TestCase):
             self.assertIn("下午", r["batch"][2]["draft"]["question"]["text"])
             self.assertEqual(r["state"]["goals"], [])  # 還沒確認，什麼都沒寫
             goal = r["batch"][1]["pending"]
+            self.assertEqual(goal["args"]["title"], "計概期末")
             self.assertTrue(goal["audit"]["added"])  # 確認前就能預覽會排在哪
             for b in r["batch"]:
                 if "pending" in b:

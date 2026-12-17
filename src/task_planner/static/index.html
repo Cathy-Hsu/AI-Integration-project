@@ -475,16 +475,23 @@ html[data-motion="reduce"] .makeup-arrived{animation:none}
 .quick .ask{margin:0}
 .quick-q .chips{margin-top:4px}
 .qa-tag{display:block;margin-top:4px;color:var(--ink-soft);font-size:.74rem}
-/* 助理頁＝一般聊天 App：整頁不捲動，只有訊息區捲動；輸入框固定在底部，字多了往上長，不會讓畫面跳 */
+/* 助理頁只捲動訊息區。鍵盤開啟時以可見視窗為準，讓輸入區留在鍵盤上方。 */
 html.chat-mode,html.chat-mode body{overflow:hidden;overscroll-behavior:none}
+html.chat-mode body{position:fixed;inset:0}
 html.chat-mode #appMain{padding-bottom:0}
-#page-chat .card{display:flex;flex-direction:column;padding:14px 14px 12px;
-  height:calc(100dvh - var(--top-h,56px) - 14px - var(--nav-h) - var(--safe-b) - 14px)}
+html.chat-mode{--chat-bottom:calc(var(--nav-h) + var(--safe-b) + 14px)}
+html.chat-keyboard{--chat-bottom:8px}
+html.chat-keyboard body{top:var(--chat-top,0px);bottom:auto;height:var(--chat-height)}
+html.chat-keyboard .tabbar,html.chat-keyboard #sugs{display:none}
+#page-chat > .card{display:flex;flex-direction:column;padding:14px 14px 12px;
+  height:calc(var(--chat-height,100dvh) - var(--top-h,56px) - 14px - var(--chat-bottom,0px))}
 #page-chat .chat{flex:1 1 auto;min-height:0;height:auto;margin:10px 0 8px;overscroll-behavior:contain}
 #page-chat .sugs{flex:none}
 #page-chat .ask{flex:none;align-items:flex-end}
-#askIn{resize:none;field-sizing:content;min-height:44px;max-height:min(40dvh,220px);overflow-y:auto;line-height:1.5;
-  padding:9px 14px;font:inherit;border-radius:22px;scrollbar-width:thin;scrollbar-color:var(--rose-d) transparent}
+#askIn{resize:none;field-sizing:content;min-height:44px;max-height:min(30dvh,220px);overflow-y:auto;
+  padding:9px 14px;font-size:16px;line-height:1.5;border-radius:22px;scrollbar-width:thin;scrollbar-color:var(--rose-d) transparent}
+html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25),140px))}
+#page-chat :is(input,textarea,select){font-size:16px}
 #page-chat .ask{gap:6px}
 .send{flex:none;width:44px;height:44px;border-radius:50%;border:none;background:var(--rose-dd);color:#fff;display:grid;place-items:center;cursor:pointer;padding:0;transition:background .2s,opacity .2s}
 .send:hover{background:#A86F79}
@@ -1257,8 +1264,8 @@ function show(p) {
   document.querySelectorAll(".tab").forEach(t => t.dataset.tab === p ? t.setAttribute("aria-current", "page") : t.removeAttribute("aria-current"));
   p === "chat" ? $("#chatBtn").setAttribute("aria-current", "page") : $("#chatBtn").removeAttribute("aria-current");
   document.documentElement.classList.toggle("chat-mode", p === "chat");
-  if (p === "chat") syncTopHeight();
   window.scrollTo(0, 0);
+  syncChatViewport();
   if (!S) return;
   if (p === "cal") renderCal(true);
   if (p === "chat") $("#chat").scrollTop = $("#chat").scrollHeight;
@@ -3206,17 +3213,63 @@ $("#askForm").addEventListener("submit", e => {
   e.preventDefault();
   const v = $("#askIn").value.trim(); $("#askIn").value = ""; growAsk(); ask(v);
 });
-/* 輸入框跟著內容變高（最多半個畫面）；Enter 送出、Shift+Enter 換行，打中文選字時的 Enter 不送出 */
-/* 頁首實際高度（含手機瀏海），讓助理頁剛好佔滿一個畫面 */
-function syncTopHeight() { document.documentElement.style.setProperty("--top-h", `${$(".top").offsetHeight}px`); }
-addEventListener("resize", syncTopHeight);
-/* 瀏覽器支援 field-sizing 就完全交給 CSS；舊瀏覽器才用 JS 量高度。訊息區原本在最底就維持在最底 */
+const chatViewport = window.visualViewport;
+let chatViewportFrame = 0, chatRestHeight = 0, chatRestWidth = 0;
+function syncChatViewport() {
+  const root = document.documentElement;
+  const height = Math.round(chatViewport?.height ?? window.innerHeight);
+  const width = root.clientWidth;
+  const focused = document.activeElement;
+  const editing = focused?.matches("#page-chat :is(input:not([readonly]):not([type=checkbox]):not([type=radio]), textarea, select)");
+  const keyboardWasOpen = root.classList.contains("chat-keyboard");
+  if (width !== chatRestWidth || (!editing && !keyboardWasOpen)) {
+    chatRestWidth = width;
+    chatRestHeight = height;
+  }
+  const keyboardOpen = page === "chat" && (editing || keyboardWasOpen) &&
+    (chatViewport?.scale ?? 1) < 1.05 && Math.max(root.clientHeight, chatRestHeight) - height > 120;
+  const chat = $("#chat");
+  const keepBottom = focused === $("#askIn") && chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
+  root.classList.toggle("chat-keyboard", keyboardOpen);
+  if (page !== "chat") return;
+  root.style.setProperty("--top-h", `${$(".top").offsetHeight}px`);
+  if (keyboardOpen) {
+    root.style.setProperty("--chat-height", `${height}px`);
+    root.style.setProperty("--chat-top", `${Math.round(chatViewport?.offsetTop ?? 0)}px`);
+  } else {
+    root.style.removeProperty("--chat-height");
+    root.style.removeProperty("--chat-top");
+  }
+  if (keepBottom) chat.scrollTop = chat.scrollHeight;
+  if (keyboardOpen && chat.contains(focused)) {
+    const field = focused.getBoundingClientRect(), visible = chat.getBoundingClientRect();
+    if (field.bottom > visible.bottom - 8) chat.scrollTop += field.bottom - visible.bottom + 8;
+    else if (field.top < visible.top + 8) chat.scrollTop += field.top - visible.top - 8;
+  }
+}
+function queueChatViewport() {
+  if (chatViewportFrame) return;
+  chatViewportFrame = requestAnimationFrame(() => {
+    chatViewportFrame = 0;
+    syncChatViewport();
+  });
+}
+addEventListener("resize", queueChatViewport);
+chatViewport?.addEventListener("resize", queueChatViewport);
+chatViewport?.addEventListener("scroll", queueChatViewport);
+$("#page-chat").addEventListener("focusin", queueChatViewport);
+$("#page-chat").addEventListener("focusout", queueChatViewport);
+
+/* 舊瀏覽器才用 JS 量輸入框高度。只有換行造成高度改變時才調整訊息捲動位置。 */
 const AUTO_SIZE = CSS.supports?.("field-sizing", "content");
 function growAsk() {
   const t = $("#askIn"), chat = $("#chat");
+  if (AUTO_SIZE) return;
+  const previousHeight = t.offsetHeight;
   const atBottom = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 40;
-  if (!AUTO_SIZE) { t.style.height = "44px"; t.style.height = `${Math.min(t.scrollHeight + 2, 220)}px`; }
-  if (atBottom) chat.scrollTop = chat.scrollHeight;
+  t.style.height = "44px";
+  t.style.height = `${Math.min(t.scrollHeight + 2, 220)}px`;
+  if (atBottom && t.offsetHeight !== previousHeight) chat.scrollTop = chat.scrollHeight;
 }
 $("#askIn").addEventListener("input", growAsk);
 $("#askIn").addEventListener("keydown", e => {
