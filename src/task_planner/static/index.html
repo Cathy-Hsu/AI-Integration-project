@@ -378,6 +378,11 @@ details.policy ul,details.policy ol{padding-left:20px;margin:4px 0}
 .goal .meta{font-size:.8rem;color:var(--ink-soft);display:flex;gap:4px 10px;flex-wrap:wrap}
 .goal .fc{font-size:.84rem}
 .goal .fc.risk{color:var(--rose-dd)}
+/* 時間不夠：放在階段清單上方，比卡片底部的預估更容易看到 */
+.goal-short{margin:8px 0;padding:10px 12px;border-radius:14px;background:#fff6f6;border:1.5px solid var(--rose-d);color:var(--rose-dd)}
+.goal-short b{display:block;font-size:.9rem}
+.goal-short small{display:block;color:var(--ink-soft);margin:2px 0 6px}
+.goal-stage.unplaced .goal-stage-h small{color:var(--rose-dd);font-weight:600}
 .seg{display:inline-flex;border:var(--line);border-radius:999px;overflow:hidden}
 .seg button{border:0;background:var(--paper);padding:3px 14px;cursor:pointer;font-size:.85rem}
 .seg button[aria-pressed="true"]{background:var(--rose);color:var(--rose-dd)}
@@ -591,12 +596,13 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       <h2 id="todayH" class="vh">今天要做的事</h2>
       <ul class="list" id="todayList"></ul>
     </div>
+    <!-- 時間不太夠：放在今天行程下面、學習回顧上面，看完今天的事就會看到 -->
+    <div id="noticeCard"></div>
     <div class="card" id="statsCard">
       <div class="card-head"><h2>學習回顧</h2>
         <button class="btn sm" type="button" data-report="daily">查看回顧</button></div>
       <div id="stats"></div>
     </div>
-    <div id="noticeCard"></div>
   </section>
 
   <!-- 行事曆 -->
@@ -1654,7 +1660,7 @@ function eventRow(e, day, {tools = false, clash = false} = {}) {
   return `<li class="evt ${k}"><span class="tm">${e.time_pending ? "時間待補" : e.all_day ? "全天" : `${e.start}–${e.end}`}</span>
     <span class="tx">${esc(e.title)} <span class="chip k">${S.kinds[e.kind]}</span>${clash ? ` <span class="chip lv-error">撞期</span>` : ""}${evtMeta(e)}</span>
     ${tools ? `<span class="acts">${movable ? `<button class="btn sm purple" type="button" data-co="${e.id}" ${pending ? `aria-label="改期協調（已經有改期單，點開可看大家選的時段）" title="已經有改期單"` : ""}>改期協調${pending ? `<span class="co-dot" aria-hidden="true"></span>` : ""}</button>` : ""}
-      ${prep ? `<button class="btn sm" type="button" data-editgoal="${prep.id}">準備計畫</button>` : ""}
+      ${prep ? `<button class="btn sm" type="button" data-editgoal="${prep.id}" aria-label="查看「${esc(prep.title)}」的讀書計畫">查看計畫</button>` : ""}
       <button class="btn icon sm" type="button" data-editevent="${e.id}" aria-label="編輯 ${esc(e.title)}">✎</button></span>` : ""}</li>`;
 }
 function renderToday() {
@@ -1836,8 +1842,9 @@ function renderGoals() {
       const finished = st.done || (mine.length > 0 && mine.every(s => s.status === "done"));
       // 只有今天有這個階段還沒做的時段，才標「今天」
       const now = !g.done && !finished && live.some(s => s.date === S.today && s.status === "planned");
-      const note = finished ? "已讀完" : now ? "今天" : live.length ? "" : "還沒排到時段";
-      return `<li class="goal-stage ${finished ? "done" : ""} ${now ? "now" : ""}">
+      const unplaced = !finished && !live.length;
+      const note = finished ? "已讀完" : now ? "今天" : unplaced ? "⚠ 排不進空檔" : "";
+      return `<li class="goal-stage ${finished ? "done" : ""} ${now ? "now" : ""} ${unplaced ? "unplaced" : ""}">
         <div class="goal-stage-h"><b>${finished ? "✓ " : ""}${esc(st.title)}</b><small>${fmtH(live.length ? live.reduce((a, s) => a + hrs(s), 0) : st.hours)}${note ? ` · ${note}` : ""}</small></div>
         ${mine.length && !finished ? `<ul class="goal-schedule">${mine.map(slotLi).join("")}</ul>` : ""}</li>`;
     }).join("") + (others.length ? `<li class="goal-stage"><div class="goal-stage-h"><b>其他時段</b></div>
@@ -1855,10 +1862,13 @@ function renderGoals() {
           ${g.type === "deadline" ? `<span>${mdw(g.due)}${g.due_time ? ` ${esc(g.due_time)}` : ""}${left >= 0 ? `・剩 ${left} 天` : "・已過"}</span>` : ""}</div></div></div>
       ${g.reminder_only ? "" : `<div class="bar"><i style="width:${pct}%"></i></div>`}
       <small>${hoursLine}</small>
+      ${!g.done && p.status === "risk" ? `<div class="goal-short"><b>⏳ ${esc(p.forecast || "時間不太夠")}</b>
+        <small>${p.missed_hours ? `最近有 ${fmtH(p.missed_hours)} 沒做到。` : ""}可以讓 Bloomly 重排、增加每天可讀書的時間，或調低總時數。</small>
+        <div class="acts"><button class="btn sm purple" type="button" data-optimize>✿ 幫我重排看看</button><a class="btn sm" href="#settings">調整讀書時間</a></div></div>` : ""}
       ${blocks ? `<small>${g.done ? "完成紀錄" : stages.length ? `${stages.length} 個階段 · 行事曆 ${slots.length} 段` : "行事曆時段"}${stages.length ? "" : ` · ${slots.length} 段`}</small>
         <ul class="${stages.length ? "goal-stages" : "goal-schedule"}">${blocks}</ul>`
         : g.done || g.reminder_only ? "" : `<small>目前沒有已排時段</small>`}
-      ${g.done ? "" : `<div class="fc ${p.status === "risk" ? "risk" : ""}">${p.status === "risk" ? "⏳ " : p.status === "behind" ? "🌱 " : "🌸 "}${esc(p.forecast || "")}${p.missed_hours ? `；最近有 ${fmtH(p.missed_hours)} 沒做到` : ""}</div>`}
+      ${g.done || p.status === "risk" ? "" : `<div class="fc">${p.status === "risk" ? "⏳ " : p.status === "behind" ? "🌱 " : "🌸 "}${esc(p.forecast || "")}${p.missed_hours ? `；最近有 ${fmtH(p.missed_hours)} 沒做到` : ""}</div>`}
       <div class="acts">
         ${p.missed_hours && !g.done ? `<button class="btn sm pink" type="button" data-makeupgoal="${g.id}">補排沒做到的</button>` : ""}
         <button class="btn sm" type="button" data-editgoal="${g.id}">${g.type === "deadline" && !g.reminder_only ? "編輯目標與階段" : "編輯目標"}</button>

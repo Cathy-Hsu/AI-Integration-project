@@ -360,6 +360,23 @@ class PolicyTest(unittest.TestCase):
         self.assertEqual(len(overlap), 1)
         self.assertEqual(overlap[0]["policy"]["move"], "b")
 
+    def test_two_different_classes_clash(self):
+        """衝堂：兩門不同的課時間重疊要標撞期，而且系統不自動挪，請使用者向學校確認。"""
+        d = blank()
+        d["events"] = [ev("c1", "計算機概論", kind="class", weekday=TODAY.weekday(), start="09:10", end="12:00"),
+                       ev("c2", "統計學", kind="class", weekday=TODAY.weekday(), start="11:10", end="13:00")]
+        clash = [i for i in ops.analyse(d) if i["category"] == "conflict"]
+        self.assertTrue(clash)
+        self.assertTrue(clash[0]["policy"]["needs_user"])
+        self.assertIsNone(clash[0]["policy"]["move"])
+
+    def test_same_class_listed_twice_is_not_conflict(self):
+        """課表匯入時同一門課重複出現：同名的課重疊不算撞期。"""
+        d = blank()
+        d["events"] = [ev("c1", "計算機概論", kind="class", weekday=TODAY.weekday(), start="09:10", end="12:00"),
+                       ev("c2", "計算機概論 ", kind="class", weekday=TODAY.weekday(), start="10:10", end="11:00")]
+        self.assertFalse([i for i in ops.analyse(d) if i["category"] == "conflict"])
+
     def test_exam_in_class_slot_is_not_conflict(self):
         d = blank()
         d["events"] = [ev("c", "統計學", kind="class", weekday=TODAY.weekday(), start="10:10", end="12:00"),

@@ -531,8 +531,11 @@ class PlannerHost:
             rid = agents.AuditLog.new_request_id()
             self.audit.record(rid, "Planner", "event_lookup", "done", answer, prompt=message)
             return {"reply": answer, "trace": [], "pending": [], "llm": False, "request_id": rid}
-        word = m[1] or m[2]
-        day = core.parse_date(today) + timedelta(days=("今天", "明天", "後天").index(word))
+        word = m[1] or m[2] or m[3]
+        day, _ = quick_add.QuickAddParser(core.parse_date(today)).find_date(word)
+        if day is None:
+            return None
+        free_q = bool(m[3])
         rid = agents.AuditLog.new_request_id()
         ok, text = await self.call("Planner", "get_today", {"day": day.isoformat()}, rid)
         if not ok:
@@ -541,7 +544,11 @@ class PlannerHost:
         rows = sorted([(e.get("start", ""), f"{e.get('start', '')}–{e.get('end', '')} {e['title']}") for e in v.get("events", [])]
                       + [(s["start"], f"{s['start']}–{s['end']} 讀「{s.get('goal_title', '')}」{('：' + s['stage']) if s.get('stage') else ''}"
                           + ("（已完成）" if s.get("status") == "done" else "")) for s in v.get("sessions", [])])
-        reply = f"{word}（{core.md(day.isoformat())}）" + ("：\n" + "\n".join(f"• {r}" for _, r in rows) if rows else "沒有行程也沒有排讀書，好好休息 ✿")
+        when = f"{word}（{core.md(day.isoformat())}）"
+        if rows:
+            reply = when + ("有這些安排，其他時間是空的：\n" if free_q else "：\n") + "\n".join(f"• {r}" for _, r in rows)
+        else:
+            reply = when + ("沒有行程也沒有排讀書，整天都有空 ✿" if free_q else "沒有行程也沒有排讀書，好好休息 ✿")
         if word == "今天" and v.get("missed"):
             reply += f"\n另外有 {len(v['missed'])} 段之前沒做到的，可以到「今天」頁補排。"
         return {"reply": reply, "trace": [], "pending": [], "llm": False, "request_id": rid}
@@ -799,8 +806,11 @@ def event_answer(message: str, events: list[dict[str, Any]], today: date) -> str
     return "，".join(parts) + "。"
 
 
-AGENDA = re.compile(r"(今天|明天|後天)(?:我)?(?:要做|要讀|有|的)?(?:什麼|啥|哪些)(?:事|事情|行程|安排|計畫)?(?:呢|啊)?[?？]?"
-                    r"|(今天|明天|後天)(?:的)?(?:行程|安排|計畫)(?:呢|是什麼)?[?？]?")
+# 「今天／明天／週五／下週二」＋「要做什麼／行程／有空嗎」：日期由程式換算（QuickAddParser.find_date），不交給 LLM 推星期幾
+_AGENDA_DAY = r"(今天|明天|後天|(?:下下|下|這|本)?(?:個)?(?:禮拜|星期|週|周)[一二三四五六日天])"
+AGENDA = re.compile(rf"(?:我)?{_AGENDA_DAY}(?:我)?(?:要做|要讀|有|的)?(?:什麼|啥|哪些)(?:事|事情|行程|安排|計畫)?(?:呢|啊)?[?？]?"
+                    rf"|(?:我)?{_AGENDA_DAY}(?:的)?(?:行程|安排|計畫)(?:呢|是什麼)?[?？]?"
+                    rf"|(?:我)?{_AGENDA_DAY}(?:我)?(?:有空|有沒有空|空)(?:嗎|呢|嘛)?[?？]?")
 
 
 def transcript(result: dict[str, Any]) -> str:

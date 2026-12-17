@@ -34,6 +34,13 @@ class ParserTest(unittest.TestCase):
             "1/10 前交報告 10 小時": ("add_goal", {"title": "報告", "due": "2027-01-10", "total_hours": 10}),
             "我要準備 1/5 的多益": ("add_goal", {"title": "多益", "type": "deadline"}),
             "每週運動 3 小時": ("add_goal", {"title": "運動", "type": "weekly", "weekly_hours": 3}),
+            # 時數後面接「完成／寫完」、作業寫成 HW：名稱不留「交」和時數片段
+            "我12/23前要交巨量資料概論的HW9，至少還要兩小時完成": ("add_goal", {"title": "巨量資料概論的HW9", "due": "2026-12-23", "total_hours": 2}),
+            "12/20前交統計報告，大概3小時寫完": ("add_goal", {"title": "統計報告", "total_hours": 3}),
+            "12/22 交心得": ("add_goal", {"title": "心得"}),
+            # 「作業系統」是課名不是作業；只寫「期末」也是考試，要建考試行程（之後問時間），不是只建目標
+            "1/8 作業系統期末 早上9點到11點": ("add_event", {"title": "作業系統期末", "kind": "exam", "start": "09:00"}),
+            "1/8前交作業系統期末報告 5 小時": ("add_goal", {"title": "作業系統期末報告", "total_hours": 5}),
         }
         for text, (action, expect) in cases.items():
             with self.subTest(text=text):
@@ -43,6 +50,12 @@ class ParserTest(unittest.TestCase):
                 self.assertTrue(d.sure)
                 for k, v in expect.items():
                     self.assertEqual(d.args[k], v)
+
+    def test_final_without_time_becomes_exam_event(self):
+        """「1/8 前要準備作業系統期末，大概 10 小時」：建考試行程並帶準備時數，缺的考試時間用追問補。"""
+        d = self.p.parse("1/8前要準備作業系統期末，大概10小時")
+        self.assertEqual((d.action, d.args["kind"], d.args["prep_hours"]), ("add_event", "exam", "10"))
+        self.assertEqual(d.missing, ["time"])
 
     def test_questions_and_edits_go_to_assistant(self):
         for text in ("今天要做什麼？", "把社團改到明天", "明天的社團取消", "不要新增明天 3-5 的課", "你好",
@@ -416,6 +429,13 @@ class ChatFastPathTest(unittest.TestCase):
             self.assertIn("社團聚餐", r["reply"])
             r = client.post("/api/quick", json={"text": "你好嗎"}).json()
             self.assertFalse(r["understood"])
+            # 「週X有空嗎」：日期由程式換算，不交給 LLM（之前 LLM 把週五算成別天）
+            r = client.post("/api/chat", json={"message": "我週五有空嗎"}).json()  # 今天 12/07 週一
+            self.assertIs(r["llm"], False)
+            self.assertIn("12/11（五）", r["reply"])
+            self.assertIn("有空", r["reply"])
+            r = client.post("/api/chat", json={"message": "週一要做什麼"}).json()  # 今天就是週一
+            self.assertIn("12/7（一）", r["reply"])
         self.run_app(data, check)
 
     def test_long_message_uses_one_llm_call_and_gives_cards(self):
@@ -463,6 +483,15 @@ class AdjacentSessionTest(unittest.TestCase):
             sessions.sort(key=lambda s: s["start"])
             for a, b in zip(sessions, sessions[1:]):
                 self.assertNotEqual(a["end"], b["start"], sessions)
+
+
+class DateTableTest(unittest.TestCase):
+    def test_planner_prompt_has_weekday_table(self):
+        """Planner 的系統提示附上程式算好的日期對照表，LLM 不用自己推星期幾。"""
+        import planner_server_mcp as server
+        text = server.prompt_planner("2026-12-18")
+        self.assertIn("2026-12-18=這週五（今天）", text)
+        self.assertIn("2026-12-22=下週二", text)
 
 
 if __name__ == "__main__":

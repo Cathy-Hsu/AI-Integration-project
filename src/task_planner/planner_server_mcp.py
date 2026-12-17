@@ -777,10 +777,28 @@ def prompt_read_calendar(today: str) -> str:
 
 
 @mcp.prompt(name="planner_agent", description="Planner agent 的系統提示（v6：查日期用 get_calendar、目標、空檔、監督、回報、報告、寫入需確認、記憶）")
+def date_table(today: str, days: int = 14) -> str:
+    """今天起 days 天的「日期＝星期」對照表。LLM 自己從日期推星期幾常算錯（例如把週五算成 12/22），由程式先算好。"""
+    try:
+        start = date.fromisoformat(today)
+    except ValueError:
+        return ""
+    monday = start - timedelta(days=start.weekday())
+    rows = []
+    for i in range(days):
+        d = start + timedelta(days=i)
+        week = ("這週", "下週", "下下週")[min((d - monday).days // 7, 2)]
+        rows.append(f"{d.isoformat()}={week}{'一二三四五六日'[d.weekday()]}" + ("（今天）", "（明天）", "（後天）", "", "", "", "")[min(i, 6)])
+    return "、".join(rows)
+
+
 def prompt_planner(today: str) -> str:
+    table = date_table(today)
     return (
         f"你是「Bloomly」的 Planner agent。Bloomly 把大學生的目標（考試、報告、多益、每週運動）排進行事曆的空檔，"
         f"每天告訴他做什麼，沒做到就幫他補回來。今天是 {today}。\n"
+        + (f"日期對照表（使用者說「週五」「下週二」等，一律照這張表換成日期，不要自己推算；只說「週X」指的是今天起最近的那一天）：{table}\n"
+           if table else "") +
         "資料分三種：行事曆（固定的課、考試、活動）、目標（有截止日或每週目標，分 3～5 個階段）、"
         "讀書時段（系統依空檔自動排的，可以移動）。\n"
         "規則：\n"

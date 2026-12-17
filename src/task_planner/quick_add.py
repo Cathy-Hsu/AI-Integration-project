@@ -33,7 +33,9 @@ LENGTH = re.compile(r"(\d+(?:\.\d+)?|[一兩二三四五六七八九十半]+)\s*
 GOAL_EFFORT = re.compile(
     rf"\s*(?:[,，;；。]\s*|(?=應該|大概|大約|可能|估計|預計|差不多|至少|總共|一共|需要|要花|要讀))"
     rf"(?:(?:應該|大概|大約|可能|估計|預計|差不多|大致|至少|總共|一共|約|"
-    rf"需要|需|要|得|花|讀|念|唸|複習|準備|練習|做)\s*)*{LENGTH.pattern}[\s。.!！]*$", re.I
+    rf"需要|需|要|得|花|讀|念|唸|複習|準備|練習|做|還)\s*)*{LENGTH.pattern}"
+    # 「兩小時完成」「3 小時才寫得完」：時數後面接的完成動詞也算在時數片段裡，不留進名稱
+    rf"(?:\s*(?:才能|才會|就能|就可以|可以|來|去)?\s*(?:完成|做完|寫完|讀完|念完|唸完|弄完|搞定|寫得完|做得完))?[\s。.!！]*$", re.I
 )
 EXAM_GOAL_PREFIX = re.compile(r"^(?:準備\s*)?考(?!古|察|證|試|題)\s*(?=.+(?:期中|期末|小考|考試|測驗|檢定)|多益|托福)")
 WEEKLY_GOAL = re.compile(r"每(?:個)?(?:週|周|星期|禮拜)(?![一二三四五六日天1-7])")
@@ -48,9 +50,12 @@ TOTAL = re.compile(r"總共|一共|共")
 # 追問時間時，使用者回「這是要做的事、12/20 截止、要花 2 小時」：改成目標（截止日＋時數），不用 AI
 TASK_REPLY = re.compile(r"要做的事|要做|做完|寫完|完成|截止|期限|要花|花\s*\d|準備|目標|不是行程|沒有固定|不用固定|任務")
 PREP = re.compile(r"準備|讀|念|唸|複習|要考|想考|練")
-DEADLINE = re.compile(r"報告|作業|交|截止|期限|論文|專題|deadline", re.I)
+# 「作業系統」是課名不是作業（和 planner_core.REPORT_WORDS 同一條規則）
+DEADLINE = re.compile(r"報告|作業(?!系統)|交|截止|期限|論文|專題|deadline", re.I)
 EXAM = re.compile(r"考|測驗|小考|期中|期末|多益|托福|檢定")
-EXAM_STATEMENT = re.compile(r"(?:要|會|將|得|準時)\s*考|期末考|期中考|考[^，,。]{1,24}(?:期末|期中)|考試|小考|測驗")
+# 只寫「作業系統期末」也是考試；但「期末報告／期末專題」是報告，不算
+EXAM_STATEMENT = re.compile(r"(?:要|會|將|得|準時)\s*考|期末考|期中考|考[^，,。]{1,24}(?:期末|期中)|考試|小考|測驗"
+                            r"|(?:期末|期中)(?!\s*(?:報告|作業|專題|專案|論文|心得|簡報|發表|企劃|project|paper|report))", re.I)
 PREPARATION_ONLY = re.compile(r"(?:準備|複習|讀|念|唸)\s*(?:[\d/ -]+的)?\s*(?:期末|期中|考|多益|托福)")
 AT_DEADLINE = re.compile(r"(?P<before>(?:截止|到期|繳交|交件)(?:時間)?\s*(?:是|為|在)?\s*[:：]?\s*)?"
                          r"(?<!\d)(?P<time>(?:[01]?\d|2[0-3]):[0-5]\d)(?![\d:])(?P<after>\s*(?:前\s*)?(?:截止|到期|繳交|交件))?")
@@ -429,7 +434,7 @@ class QuickAddParser:
         cutoff_marker = re.search(r"截止|到期|繳交|交件", text)
         explicit_due = next((m for m in AT_DEADLINE.finditer(text) if m["before"] or m["after"] or cutoff_marker and not span), None)
         midnight = cutoff_marker and NIGHT_MIDNIGHT.search(text)
-        if day and (explicit_due or midnight or re.search(r"作業|報告|論文|專題|交件", text) and re.search(r"截止|繳交|到期|要交|前交", text)):
+        if day and (explicit_due or midnight or re.search(r"作業(?!系統)|報告|論文|專題|交件", text) and re.search(r"截止|繳交|到期|要交|前交", text)):
             title_text = text[:explicit_due.start()] + " " + text[explicit_due.end():] if explicit_due else text
             if midnight:
                 title_text = NIGHT_MIDNIGHT.sub(" ", title_text)
@@ -528,7 +533,8 @@ class QuickAddParser:
         text = re.sub(r"\s+", " ", text).strip()
         for _ in range(2):
             text = FILLER.sub("", text).strip()
-            text = re.sub(r"^(?:準備|交)\s*(?=.*(?:報告|作業|論文|考|專題|檢定|多益))", "", text).strip()
+            # 「交巨量資料概論的HW9」：作業常寫成 HW、Lab、Homework，也要拿掉開頭的「交」
+            text = re.sub(r"^(?:準備|交)\s*(?=.*(?:報告|作業|論文|考|專題|檢定|多益|習題|心得|(?i:hw|lab|homework)))", "", text).strip()
             text = TAIL.sub("", text).strip()
         return (EXAM_GOAL_PREFIX.sub("", text) if goal else text)[:40]
 

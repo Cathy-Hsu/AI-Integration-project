@@ -1238,10 +1238,13 @@ def _issue(level: str, category: str, ref: str | None, message: str, **extra: An
 
 
 def overlaps_ok(a: dict, b: dict) -> bool:
-    """這兩個行程時間重疊也不算撞期：課表本身的重疊、考試排在上課時間（通常就是取代那堂課）、
-    標成「在課堂上進行」的活動（例如上課時要報告）跟課重疊。"""
+    """這兩個行程時間重疊也不算撞期：同名的課（課表匯入重複的同一門課）、考試排在上課時間（通常就是取代那堂課）、
+    標成「在課堂上進行」的活動（例如上課時要報告）跟課重疊。
+    不同的課互相重疊就是衝堂，要標撞期；conflict_decision 會請使用者向學校確認，不會自動挪動。"""
     kinds = {a["kind"], b["kind"]}
-    if kinds == {"class"} or kinds == {"class", "exam"}:
+    if kinds == {"class"}:
+        return " ".join(str(a.get("title", "")).split()) == " ".join(str(b.get("title", "")).split())
+    if kinds == {"class", "exam"}:
         return True
     return "class" in kinds and (a.get("in_class") or b.get("in_class"))
 
