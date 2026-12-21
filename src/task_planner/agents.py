@@ -201,7 +201,17 @@ def verify_write(tool: str, args: dict[str, Any], before: dict, after: dict) -> 
             else:
                 ok = s.get("done_minutes") == int(args.get("minutes") or 0)
             ok = ok and s.get("remaining_minutes") == (None if args.get("stage_done") else args.get("remaining_minutes"))
+        if ok and tool == "report_session":
+            ok = all(s.get(k) == (args.get(k) or None) for k in ("actual_minutes", "miss_reason"))
         return ok, "狀態已更新" if ok else "狀態沒有改成功"
+    if tool == "confirm_makeup" and args.get("action") == "plan":
+        for step in args["args"]["steps"]:
+            ok, detail = verify_write(step["name"], step["args"], before, after)
+            if not ok:
+                return ok, detail
+        ok = all(any(s["id"] == slot["id"] and s["date"] == slot["date"] and s["start"] == slot["start"] and s.get("pinned")
+                     for s in after["sessions"]) for slot in args.get("slots", []))
+        return ok, "已照確認過的時段存檔" if ok else "存下來的時段和確認的不同"
     if tool == "confirm_makeup":
         for slot in args.get("slots", []):
             found = any(s.get("from") == slot["source_id"] and s["date"] == slot["date"]
@@ -312,6 +322,10 @@ def describe(tool: str, args: dict[str, Any], state: dict) -> str:
             word = f"約完成 {args['progress_percent']}%"
         if args.get("remaining_minutes") is not None:
             word += f"，預估還需 {args['remaining_minutes']} 分鐘"
+        if args.get("actual_minutes") is not None:
+            word += f"，實際花了 {args['actual_minutes']} 分鐘"
+        if args.get("miss_reason"):
+            word += f"，原因：{core.MISS_REASONS.get(args['miss_reason'], args['miss_reason'])}"
         return f"回報讀書時段 {what}：{word}" + (f"（{args['note']}）" if args.get("note") else "")
     if tool == "mark_session":
         return f"把讀書時段 {args.get('session_id')} 標成「{ {'done': '做完', 'planned': '還沒做', 'skipped': '略過'}.get(args.get('status', 'done'), '')}」"

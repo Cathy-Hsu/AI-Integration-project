@@ -23,6 +23,7 @@ WRITE_ACTIONS = ("add_event", "add_events", "update_event", "delete_event", "add
                  "delete_goal", "set_goal_stages", "mark_session", "report_session", "reschedule_missed",
                  "update_settings")
 SESSION_NOTE_MAX = 200
+REPORT_FIELDS = ("done_minutes", "progress_percent", "remaining_minutes", "actual_minutes", "miss_reason")  # 重新回報時先清掉
 
 
 # ---------- 查詢 ----------
@@ -506,13 +507,15 @@ def delete_goal(data: dict, goal_id: str) -> str:
 
 
 def record_history(data: dict, g: dict) -> None:
-    """目標完成時記下「範圍幾個單元、實際讀了幾小時」，之後估時數就用自己的速度。"""
+    """目標完成時記下「範圍幾個單元、實際花了幾小時」，之後估時數就用自己的速度。同一個目標只留最新一筆。"""
     units = len(core.parse_scope(g.get("scope", "")))
-    hours = sum(core.credit(s) for s in data["sessions"] if s["goal_id"] == g["id"])
+    hours, measured = core.actual_total([s for s in data["sessions"] if s["goal_id"] == g["id"]], core.credited_hours(g))
     if units and hours:
-        data.setdefault("history", []).append({"title": g["title"], "kind": g.get("kind", "other"), "units": units,
-                                               "hours": round(hours, 1), "date": today(data).isoformat()})
-        data["history"] = data["history"][-50:]
+        rows = [h for h in data.get("history") or [] if h.get("goal_id") != g["id"]]
+        rows.append({"goal_id": g["id"], "title": g["title"], "kind": g.get("kind", "other"), "units": units,
+                     "hours": round(hours, 1), "measured": round(measured, 2),
+                     "familiarity": g.get("familiarity", "normal"), "date": today(data).isoformat()})
+        data["history"] = rows[-50:]
 
 
 def set_goal_stages(data: dict, goal_id: str, stages: list[Any], sync_total: bool = False) -> str:
@@ -573,7 +576,7 @@ def mark_session(data: dict, session_id: str, status: str = "done") -> str:
     if status == "done" and s["date"] > t_iso:
         raise ValueError("還沒到的時段不能先打勾。")
     s["status"] = status
-    for key in ("done_minutes", "progress_percent", "remaining_minutes"):
+    for key in REPORT_FIELDS:
         s.pop(key, None)
     s["pinned"] = True  # 使用者動過的就固定下來，重排時不會被換掉
     if status == "done":
@@ -587,8 +590,10 @@ def mark_session(data: dict, session_id: str, status: str = "done") -> str:
 
 def report_session(data: dict, session_id: str, status: str, minutes: int | None = None, note: str = "",
                    stage_done: bool = False, progress_percent: int | None = None,
-                   remaining_minutes: int | None = None) -> str:
+                   remaining_minutes: int | None = None, actual_minutes: int | None = None,
+                   miss_reason: str = "") -> str:
     """回報部分進度時，可填完成比例及預估剩餘時間。舊的實際分鐘數回報仍可使用。
+    actual_minutes 是這段真的花了幾分鐘（只影響之後的估時，不改進度）；miss_reason 是沒做到的原因（core.MISS_REASONS）。
     note 寫做到哪（例如「Ch5 讀到 5.3」）；stage_done=True 表示這段的階段已經全部讀完。
     沒做完的時數不用另外補排：重排時會自動把剩下的時數放進之後的空檔，並回報挪到哪裡。"""
     if status not in ("done", "partial", "missed"):
@@ -601,6 +606,15 @@ def report_session(data: dict, session_id: str, status: str, minutes: int | None
     length = core.minutes(s["end"]) - core.minutes(s["start"])
     if (progress_percent is not None or remaining_minutes is not None) and status != "partial":
         raise ValueError("只有「部分完成」需要填完成比例和預估剩餘時間。")
+    if actual_minutes is not None:
+        if status == "missed":
+            raise ValueError("沒做的時段不用填實際時間。")
+        actual_minutes = _whole_number(actual_minutes, 5, 600, "實際分鐘數")
+    if miss_reason:
+        if status != "missed":
+            raise ValueError("只有「沒做」需要填原因。")
+        if miss_reason not in core.MISS_REASONS:
+            raise ValueError("miss_reason 必須是 tired（太累）、busy（臨時有事）或 underestimated（時間估太少）")
     if status == "partial":
         if progress_percent is not None:
             progress_percent = _whole_number(progress_percent, 1, 99, "完成比例")
@@ -621,9 +635,12 @@ def report_session(data: dict, session_id: str, status: str, minutes: int | None
         if stage_done:
             remaining_minutes = None
     s["status"], s["pinned"] = status, True
-    s.pop("done_minutes", None)
-    s.pop("progress_percent", None)
-    s.pop("remaining_minutes", None)
+    for key in REPORT_FIELDS:
+        s.pop(key, None)
+    if actual_minutes is not None:
+        s["actual_minutes"] = actual_minutes
+    if miss_reason:
+        s["miss_reason"] = miss_reason
     if status == "partial":
         s["done_minutes"] = m
         if progress_percent is not None:
@@ -639,11 +656,17 @@ def report_session(data: dict, session_id: str, status: str, minutes: int | None
         s["note"] = note
     g = next(x for x in data["goals"] if x["id"] == s["goal_id"])
     extra = finish_stage(data, g, s.get("stage") or "") if stage_done and status != "missed" else ""
+    if g.get("done"):  # 目標已完成才補填時間：更新估時用的紀錄
+        record_history(data, g)
     word = {"done": "做完了 ✿", "partial": f"做了 {s.get('done_minutes')} 分鐘", "missed": "沒做到"}[status]
+    if miss_reason:
+        word += f"（{core.MISS_REASONS[miss_reason]}）"
     if progress_percent is not None:
         word = f"約完成 {progress_percent}%"
     if remaining_minutes is not None:
         word += f"，預估還需 {remaining_minutes} 分鐘"
+    if actual_minutes is not None:
+        word += f"，實際花了 {actual_minutes} 分鐘"
     tail = "，剩下的時數會排到之後的空檔" if status != "done" else ""
     return f"「{g['title']}」{core.md(s['date'])} {s['start']} 這段{word}{tail}" + (f"；{extra}" if extra else "") + "。"
 
@@ -688,6 +711,25 @@ def makeup_revision(data: dict) -> str:
     return hashlib.sha256(json.dumps(snapshot, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def _fit_slot(data: dict, g: dict, length: int, d: date, start: int) -> dict:
+    """使用者自己選的時段能不能放：可讀書時間、截止日、不重疊、每日上限。補排與排程預覽共用。"""
+    st, end = data["settings"], start + length
+    if end > core.deadline_end(g, d.isoformat()):
+        raise ValueError("這段需在目標截止時間之前，請換一個日期或時間。")
+    if not core.within_study_window(st, d, start, end) or end > 24 * 60:
+        raise ValueError("選定時段不在可讀書的時間內。")
+    occupied = core.day_busy(data, d, include_study_windows=True)
+    sessions = [s for s in data["sessions"] if s["date"] == d.isoformat() and s["status"] in ("planned", "done", "partial")]
+    occupied += [(core.minutes(s["start"]), core.minutes(s["end"])) for s in sessions]
+    if any(a < end and start < b for a, b in occupied):
+        raise ValueError("這個時段和行程或其他讀書時段重疊，請換一個時間。")
+    used = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions)
+    mine = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions if s["goal_id"] == g["id"])
+    if used + length > core.capacity_minutes(st, d) or mine + length > float(st["max_goal_hours_per_day"]) * 60:
+        raise ValueError("這天超過可讀書時數或單一目標每日上限，請換一天。")
+    return {"date": d.isoformat(), "start": core.hhmm(start), "end": core.hhmm(end)}
+
+
 def _makeup_slot(data: dict, source: dict, length: int, slot: dict, another_day: bool = False) -> dict:
     g, st = find_goal(data, source["goal_id"]), data["settings"]
     d = core.parse_date(slot.get("date", ""))
@@ -697,26 +739,85 @@ def _makeup_slot(data: dict, source: dict, length: int, slot: dict, another_day:
     if another_day and d.isoformat() <= source["date"]:
         raise ValueError("重複排程請補排到原日期之後的其他日期。")
     start = core.minutes(core.check_time(slot.get("start", "")))
-    end = start + length
-    if end > core.deadline_end(g, d.isoformat()):
-        raise ValueError("補排需在目標截止時間之前，請先調整日期或目標。")
-    if not core.within_study_window(st, d, start, end) or end > 24 * 60:
-        raise ValueError("選定時段不在可讀書的時間內。")
     floor = core.now_minute(st) if d == t else None
     if (floor is not None and start < floor) or (d.isoformat() == source["date"] and start < core.minutes(source["end"])):
         raise ValueError("不能補排到已經過去或原本回報的時段之前。")
-    occupied = core.day_busy(data, d, include_study_windows=True)
-    sessions = [s for s in data["sessions"] if s["date"] == d.isoformat() and s["status"] in ("planned", "done", "partial")]
-    if another_day and any(s["goal_id"] == g["id"] for s in sessions):
+    if another_day and any(s["goal_id"] == g["id"] and s["date"] == d.isoformat()
+                           and s["status"] in ("planned", "done", "partial") for s in data["sessions"]):
         raise ValueError("這天已經安排了同一個目標，請選沒有這個目標的日期。")
-    occupied += [(core.minutes(s["start"]), core.minutes(s["end"])) for s in sessions]
-    if any(a < end and start < b for a, b in occupied):
-        raise ValueError("這個時段和行程或其他讀書時段重疊，請換一個時間。")
-    used = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions)
-    mine = sum(core.minutes(s["end"]) - core.minutes(s["start"]) for s in sessions if s["goal_id"] == g["id"])
-    if used + length > core.capacity_minutes(st, d) or mine + length > float(st["max_goal_hours_per_day"]) * 60:
-        raise ValueError("這天超過可讀書時數或單一目標每日上限，請換一天。")
-    return {"date": d.isoformat(), "start": core.hhmm(start), "end": core.hhmm(end)}
+    return _fit_slot(data, g, length, d, start)
+
+
+def _open_starts(data: dict, g: dict, length: int, d: date, near: int) -> list[str]:
+    """這天放得下 length 分鐘的開始時間（每 30 分鐘一格），挑離 near 最近的 4 個。"""
+    floor, out = (core.now_minute(data["settings"]) or 0) if d == today(data) else 0, []
+    for start in range(0, 24 * 60, core.STEP):
+        try:
+            if start >= floor:
+                _fit_slot(data, g, length, d, start)
+                out.append(start)
+        except ValueError:
+            continue
+    return [core.hhmm(x) for x in sorted(sorted(out, key=lambda x: abs(x - near))[:4])]
+
+
+PLAN_STEPS = ("add_goal", "update_goal", "set_goal_stages", "update_settings", "add_events")  # 會動到排程、要先給使用者看的操作
+
+
+def _prepare_plan(data: dict, args: dict, slots: list[dict] | None) -> tuple[dict, dict]:
+    """排程預覽：在副本上執行 steps 並排好時段，使用者看過（也可以改時間）、按確認後才寫入。
+    args={"steps": [{"name", "args"}]}，steps 可以是空的（只改已排好時段的時間）；
+    slots=[{"id", "date", "start"}] 是使用者改過的時段，改過的會固定下來，之後重排不會動。"""
+    steps = args.get("steps") if isinstance(args, dict) else None
+    if not isinstance(steps, list) or set(args) != {"steps"} or len(steps) > 5 or any(
+            not isinstance(s, dict) or s.get("name") not in PLAN_STEPS for s in steps):
+        raise ValueError("不支援的排程預覽。")
+    slots = slots or []
+    if not isinstance(slots, list) or len(slots) > 100 or any(
+            not isinstance(s, dict) or set(s) != {"id", "date", "start"} for s in slots) or len({s["id"] for s in slots}) != len(slots):
+        raise ValueError("時段格式有誤，請重新預覽。")
+    trial, t = copy.deepcopy(data), today(data)
+    message = "\n".join([apply(trial, s["name"], s.get("args")) for s in steps]).split("\n讀書時段調整")[0]
+
+    def layout() -> list[tuple]:
+        return [(s["id"], s["goal_id"], s["date"], s["start"], s["end"]) for s in trial["sessions"]
+                if s["status"] == "planned" and s["date"] >= t.isoformat()]
+
+    # 版本包含排好的結果：從預覽到確認之間時間過了、今天的空檔變了，就請使用者重看，不會存進沒看過的安排
+    revision = makeup_revision(data) + "." + hashlib.sha256(json.dumps(layout()).encode()).hexdigest()[:16]
+    ids = {row[0] for row in layout()}
+    if any(s["id"] not in ids for s in slots):
+        raise ValueError("排程已更新，請重新預覽。")
+    picked = [(find_session(trial, s["id"]), s) for s in slots]
+    trial["sessions"] = [s for s in trial["sessions"] if s["id"] not in {x["id"] for x in slots}]  # 先全部拿起來再放，才能互換
+    for s, slot in picked:
+        g, d = find_goal(trial, s["goal_id"]), core.parse_date(slot["date"])
+        start = core.minutes(core.check_time(slot["start"]))
+        if d < t or (d == t and start < (core.now_minute(trial["settings"]) or 0)):
+            raise ValueError("不能排到已經過去的時間。")
+        if g["type"] == "weekly" and core.week_range(d) != core.week_range(core.parse_date(s["date"])):
+            raise ValueError("每週目標請選同一週的日子。")
+        length = core.minutes(s["end"]) - core.minutes(s["start"])
+        try:
+            s.update(_fit_slot(trial, g, length, d, start), pinned=True)
+        except ValueError as exc:  # 直接說這天哪些時間可以，不用一直猜
+            free = _open_starts(trial, g, length, d, start)
+            raise ValueError(str(exc) + (f"{core.md(d.isoformat())} 可以從 {'、'.join(free)} 開始。" if free else
+                                         f"{core.md(d.isoformat())} 沒有放得下的空檔，請換一天。")) from exc
+        trial["sessions"].append(s)
+    if picked:
+        replan(trial, cause="plan")
+        for s, slot in picked:
+            if not any(x["id"] == s["id"] and x["date"] == slot["date"] and x["start"] == slot["start"] for x in trial["sessions"]):
+                raise ValueError("這個時段放不進目前的排程，請換一個時間。")
+    changes = core.diff_sessions(data["sessions"], trial["sessions"], trial["goals"], t)
+    if changes["moves"] or changes["added"] or changes["removed"]:
+        trial["changes"] = {"seq": int((data.get("changes") or {}).get("seq", 0)) + 1, "cause": steps[-1]["name"] if steps else "plan",
+                            "on": t.isoformat(), "message": message, **changes}
+    titles = {g["id"]: g["title"] for g in trial["goals"]}
+    short = [{"goal": titles[k], "hours": v} for k, v in ((trial.get("plan") or {}).get("shortfall") or {}).items() if k in titles]
+    return trial, {"revision": revision, "message": message or "已更新讀書時段。", "changes": changes, "shortfall": short,
+                   "edited": [s["id"] for s in slots], "placements": []}
 
 
 def _free_makeup_hours(data: dict, source: dict, length: int) -> None:
@@ -752,6 +853,8 @@ def _free_makeup_hours(data: dict, source: dict, length: int) -> None:
 
 
 def _prepare_makeup(data: dict, action: str, args: dict, slots: list[dict] | None) -> tuple[dict, dict]:
+    if action == "plan":
+        return _prepare_plan(data, args, slots)
     if not isinstance(args, dict) or action not in ("report_session", "reschedule_missed", "move_sessions", "optimize"):
         raise ValueError("不支援的補排操作。")
     trial = copy.deepcopy(data)
@@ -917,9 +1020,11 @@ def preview_makeup(data: dict, action: str, args: dict, slots: list[dict] | None
 
 
 def confirm_makeup(data: dict, action: str, args: dict, revision: str, slots: list[dict]) -> dict:
-    if revision != makeup_revision(data):
+    if action != "plan" and revision != makeup_revision(data):
         raise ValueError("行事曆已更新，請重新預覽補排時間再確認。")
     trial, result = _prepare_makeup(data, action, args, slots)
+    if revision != result["revision"]:
+        raise ValueError("行事曆已更新，請重新預覽再確認。")
     data.clear()
     data.update(trial)
     return result

@@ -816,7 +816,7 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
       <label class="check" data-edit-only hidden><input type="checkbox" name="done">這個目標完成了</label>
       <div class="dlg-foot">
         <button class="btn" type="button" data-close>取消</button>
-        <button class="btn pink" type="submit" id="goalSubmit">排進行事曆</button>
+        <button class="btn pink" type="submit" id="goalSubmit">先看看怎麼排</button>
       </div>
     </form>
   </div>
@@ -917,6 +917,15 @@ html.chat-keyboard #askIn{max-height:max(44px,min(calc(var(--chat-height) * .25)
     <h2 id="optH"><span class="orn"></span>幫我重排讀書時段</h2>
     <div id="optBody"></div>
     <div class="dlg-foot"><button class="btn" type="button" data-close>先不要</button><button class="btn pink" type="button" id="optYes">確認重排</button></div>
+  </div>
+</dialog>
+
+<!-- 排程預覽：排好的時段先給使用者看、可以改時間，按確認才寫入 -->
+<dialog id="planDlg" aria-labelledby="planH">
+  <div class="dlg">
+    <h2 id="planH"><span class="orn"></span>這樣排可以嗎？</h2>
+    <div id="planBody"></div>
+    <div class="dlg-foot"><button class="btn" type="button" data-close id="planNo">先不要</button><button class="btn pink" type="button" id="planYes">就這樣排</button></div>
   </div>
 </dialog>
 
@@ -1179,14 +1188,114 @@ class Optimizer {
   }
 }
 
+/** 排程預覽：會動到讀書時段的修改，先試排給使用者看；每一段都能改日期、時間，按確認才寫入。
+    用法跟 tools() 一樣，回傳有沒有存進去。steps 是空的、只給 edit 時，用來改一段已經排好的時段。 */
+class PlanPreview {
+  static cur = null;
+  static async run(steps, okMsg, {edit = null} = {}) {
+    if (busy) return false;
+    PlanPreview.cur = {steps, slots: [], edit, okMsg};
+    if (!await PlanPreview.load([])) return false;
+    const c = PlanPreview.cur.preview.changes;
+    if (!edit && !c.moves.length && !c.added.length && !c.removed.length) return PlanPreview.save();  // 沒動到時段：不用多問
+    $("#planH").lastChild.textContent = edit ? "改這段的時間" : "這樣排可以嗎？";
+    $("#planNo").textContent = edit ? "取消" : "先不要";
+    $("#planYes").textContent = edit ? "儲存" : "就這樣排";
+    PlanPreview.draw();
+    $("#planDlg").showModal();
+    return new Promise(resolve => {
+      PlanPreview.cur.done = resolve;
+      $("#planDlg").onclose = () => { PlanPreview.cur?.done?.(false); PlanPreview.cur = null; };
+    });
+  }
+  /* 試排（不寫入）。成功才換掉目前的預覽，改壞了原本的還在 */
+  static async load(slots, onError = m => toast(m, true)) {
+    const p = PlanPreview.cur;
+    busy = true;
+    try {
+      const r = await post("/api/tool", {name: "preview_makeup", args: {action: "plan", args: {steps: p.steps}, slots}});
+      if (!r.ok) throw new Error(cleanErr(r.result));
+      applyState(r);
+      p.preview = JSON.parse(r.result); p.slots = slots;
+      return true;
+    } catch (e) { onError(e.message || "無法試排，請稍後再試。"); return false; }
+    finally { busy = false; }
+  }
+  static row(x, from = null) {
+    const p = PlanPreview.cur, mine = p.slots.some(s => s.id === x.id), open = p.edit === x.id;
+    return `<div class="mv" data-planrow="${x.id}"><b>${who(x)}</b>
+      <span class="ar">${from ? `<span class="old">${sl(from)}</span> → ` : ""}<span class="new">${sl(x)}</span>${mine ? "<small>你改的</small>" : ""}
+        ${open ? "" : `<button class="btn sm" type="button" data-planedit="${x.id}" aria-label="改時間：${esc(x.goal)} ${sl(x)}">改時間</button>`}</span>
+      ${open ? `<div class="row2"><label class="field">日期<input class="inp" type="date" name="pdate" min="${S.today}" value="${x.date}"></label>
+          <label class="field">開始時間<input class="inp" type="time" name="pstart" value="${x.start}"></label></div>
+        <small class="pedit-err" role="status" aria-live="polite"></small>
+        ${p.steps.length ? `<div class="acts"><button class="btn sm" type="button" data-planedit="">不改了</button><button class="btn sm yellow" type="button" data-planapply="${x.id}">套用這個時間</button></div>` : ""}` : ""}</div>`;
+  }
+  static draw() {
+    const p = PlanPreview.cur, c = p.preview.changes, only = !p.steps.length;
+    const rows = [...c.moves.map(m => ({x: m.to, html: PlanPreview.row(m.to, m.from)})), ...c.added.map(x => ({x, html: PlanPreview.row(x)}))];
+    const still = only && !rows.some(r => r.x.id === p.edit) && S.sessions.find(s => s.id === p.edit);  // 還沒改的那一段
+    if (still) rows.unshift({x: still, html: PlanPreview.row({...still, goal: goalOf(still.goal_id)?.title || ""})});
+    const near = Math.max(8, rows.findIndex(r => r.x.id === p.edit) + 1), late = rows.slice(near);
+    $("#planBody").innerHTML = `${only ? "" : `<small>還沒存檔。Bloomly 依截止日先後，排在你設定的可讀書時間、避開課和行程；不喜歡的可以改時間。</small>`}
+      ${p.preview.shortfall.map(s => `<p class="soft">⏳ 「${esc(s.goal)}」還有 ${fmtH(s.hours)} 找不到空檔。</p>`).join("")}
+      ${rows.slice(0, near).map(r => r.html).join("")}
+      ${late.length ? `<details><summary>之後還有 ${late.length} 段</summary>${late.map(r => r.html).join("")}</details>` : ""}
+      ${c.removed.map(x => `<div class="mv"><b>${who(x)}</b><span class="ar"><span class="old">${sl(x)}</span> → ${removedWhy(x, p.steps.at(-1)?.name)}</span></div>`).join("")}`;
+    $("#planYes").disabled = false;
+  }
+  static open(id) {
+    const more = $("#planBody details")?.open;
+    PlanPreview.cur.edit = id || null; PlanPreview.draw();
+    if (more && $("#planBody details")) $("#planBody details").open = true;
+    if (id) $(`[data-planrow="${id}"] input`)?.focus();
+  }
+  static async apply(id) {
+    const row = $(`[data-planrow="${id}"]`), p = PlanPreview.cur;
+    const date = row.querySelector("[name=pdate]").value, start = row.querySelector("[name=pstart]").value;
+    const say = m => row.querySelector(".pedit-err").textContent = `✕ ${m}`;
+    if (busy) return false;
+    if (!date || !TIME_OK.test(start)) { say("請選日期和開始時間。"); return false; }
+    if (!await PlanPreview.load([...p.slots.filter(s => s.id !== id), {id, date, start}], say)) return false;
+    if (p.steps.length) p.edit = null;
+    PlanPreview.draw();
+    return true;
+  }
+  static async save() {
+    const p = PlanPreview.cur;
+    if (busy || !p) return false;
+    busy = true; $("#planYes").disabled = true;
+    try {
+      const r = await post("/api/tool", {name: "confirm_makeup", args: {action: "plan", args: {steps: p.steps},
+        revision: p.preview.revision, slots: p.slots}});
+      if (!r.ok) throw new Error(cleanErr(r.result));
+      applyState(r); render(); markChangesSeen(S.changes?.seq);
+      toast(p.okMsg);
+      const done = p.done; PlanPreview.cur = null;
+      if ($("#planDlg").open) $("#planDlg").close();
+      done?.(true);
+      return true;
+    } catch (e) { toast(e.message || "儲存失敗，請重新預覽。", true); $("#planYes").disabled = false; return false; }
+    finally { busy = false; }
+  }
+}
+
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-qa-choice],[data-qa-ai],[data-optimize],#optYes,[data-approve-all],[data-pedit],[data-pedit-cancel],[data-prep]");
+  const b = e.target.closest("[data-planedit],[data-planapply],[data-moveone],#planYes,[data-qa-choice],[data-qa-ai],[data-optimize],#optYes,[data-approve-all],[data-pedit],[data-pedit-cancel],[data-prep]");
   if (!b) return;
   const d = b.dataset;
   if (d.qaChoice) { const [field, value] = d.qaChoice.split("|"); await QuickAdd.of(b.closest("[data-qa-box]")).answer(field, value, b.textContent.trim()); }
   else if (d.qaAi !== undefined) { location.hash = "chat"; ask(d.qaAi); }
   else if (d.optimize !== undefined) await Optimizer.open();
   else if (b.id === "optYes") await Optimizer.confirm();
+  else if (d.planedit !== undefined) PlanPreview.open(d.planedit);
+  else if (d.planapply) await PlanPreview.apply(d.planapply);
+  else if (b.id === "planYes") {  // 改到一半沒按「套用」就按確認：先檢查那個時間
+    const id = PlanPreview.cur?.edit;
+    if (id && $(`[data-planrow="${id}"] input`) && !await PlanPreview.apply(id)) return;
+    await PlanPreview.save();
+  }
+  else if (d.moveone) await PlanPreview.run([], "時間改好了，之後重排不會動這一段 ✿", {edit: d.moveone});
   else if (d.pedit) PendingEditor.open(d.pedit);
   else if (d.prep) { const [id, value] = d.prep.split("|"); await PrepOffer.pick(id, value); }
   else if (d.peditCancel) PendingEditor.cancel(d.peditCancel);
@@ -1382,6 +1491,7 @@ const CAUSE = {add_event: "新的行程佔到了原本的讀書時間，Bloomly 
   report_session: "依你的回報，把還沒讀完的時數排進之後的空檔。", reschedule_missed: "把沒做到的時段補進最近的空檔。",
   add_goal: "加了新目標，有些時段讓給比較急的目標。", update_goal: "目標改了，時段跟著調整。", set_goal_stages: "階段改了，時段跟著調整。",
   delete_goal: "刪掉的目標空出時間，重新分配。", mark_session: "依你打勾的結果調整了時段。",
+  plan: "你改了讀書時段的時間。",
   optimize: "你按了「幫我重排」：沒固定的時段依截止日先後重新分配。"};
 const sl = x => `${mdw(x.date)} ${x.start}–${x.end}`;
 /* 拿掉一段讀書時段的原因：時數併到其他時段、本來就不需要了（回報、改目標），或排不下 */
@@ -1619,19 +1729,22 @@ function renderHeader() {
 function sessRow(s, {check = true, report = false} = {}) {
   const done = s.status === "done", part = s.status === "partial", miss = s.status === "missed";
   const state = part ? (s.progress_percent == null ? `◐ 做了 ${s.done_minutes} 分鐘` : `◐ 約完成 ${s.progress_percent}%`)
-    : miss ? "✕ 沒做，剩下的已排到之後" : "";
+    : miss ? `✕ 沒做${MISS_REASONS[s.miss_reason] ? `（${MISS_REASONS[s.miss_reason]}）` : ""}，剩下的已排到之後` : "";
+  const actual = s.actual_minutes ? `⏱ 實際花了 ${s.actual_minutes} 分鐘` : "";
   const main = `${check && !part && !miss ? `<input type="checkbox" ${done ? "checked" : ""} data-mark="${s.id}" aria-label="${done ? "改回還沒做" : "做完了"}：${sessLabel(s)}">` : ""}
     <span class="tm">${s.start}–${s.end}</span>
     <span class="tx"><b>${esc(goalOf(s.goal_id)?.title || "")}</b>${s.stage ? `<small>${esc(s.stage)}</small>` : ""}
-      ${state ? `<small>${state}</small>` : ""}${s.note ? `<small>📝 ${esc(s.note)}</small>` : ""}</span>
+      ${state ? `<small>${state}</small>` : ""}${actual ? `<small>${actual}</small>` : ""}${s.note ? `<small>📝 ${esc(s.note)}</small>` : ""}</span>
     ${done || part ? `<span class="fl">${MINI(toneFill(s.goal_id))}</span>` : ""}`;
   const draft = report ? ciDraft[s.id] : null;
   const actions = draft ? sessionReportForm(s, draft) : s.status === "planned"
-    ? `<div class="acts">${partialReportButton(s)}
+    ? `<div class="acts"><button class="btn sm" type="button" data-moveone="${s.id}" aria-label="改時間：${sessLabel(s)} ${s.start}">改時間</button>${partialReportButton(s)}
          <button class="btn sm" type="button" data-ci="${s.id}|missed">沒做</button></div>`
     : done ? `<div class="acts"><button class="btn sm" type="button" data-ci="${s.id}|done">補充紀錄</button></div>` : "";
+  const move = s.status === "planned" && s.date >= S.today && !MAKEUP && !draft
+    ? `<button class="btn sm" type="button" data-moveone="${s.id}" aria-label="改時間：${sessLabel(s)} ${s.start}">改時間</button>` : "";
   return `<li data-session="${s.id}" class="sess ${tone(s.goal_id)} ${done || part ? "done" : ""} ${report ? "today-session" : ""}">
-    ${report ? `<div class="session-main">${main}</div>${actions}` : main}</li>`;
+    ${report ? `<div class="session-main">${main}</div>${actions}` : main + move}</li>`;
 }
 /* 行程的小字：地點、一起的人放一行；「行程後保留」只是排程時不塞別的事，放最下面淡淡一行 */
 function evtMeta(e) {
@@ -1683,9 +1796,9 @@ function renderToday() {
       ${missed.length > 1 ? `<button class="btn sm pink" type="button" data-makeup="all">全部補排</button>` : ""}</div>
     ${missed.map(s => `<div class="row"><div><b>${sessLabel(s)}</b><br><small>${mdw(s.date)} ${s.start}–${s.end}（${fmtH(hrs(s))}）</small></div>
       ${ciDraft[s.id] ? sessionReportForm(s, ciDraft[s.id]) : `<div class="acts">
-        <button class="btn sm" type="button" data-didit="${s.id}">已完成</button>
+        <button class="btn sm" type="button" data-ci="${s.id}|done">已完成</button>
         ${partialReportButton(s)}
-        <button class="btn sm" type="button" data-makeup="${s.id}">沒做，補排</button>
+        <button class="btn sm" type="button" data-ci="${s.id}|missed">沒做，補排</button>
         <button class="btn sm" type="button" data-skip="${s.id}">不補了</button></div>`}</div>`).join("")}` : "";
 
   const todo = T.sessions.map(calendarSession).filter(Boolean), evs = T.events;
@@ -1788,8 +1901,21 @@ function reportChoices(field, choices, value, unit) {
   return choices.map(n => `<button class="btn sm" type="button" data-cichoice="${field}|${n}"
     aria-pressed="${value === n}">${n}${unit}</button>`).join("");
 }
+/* 沒做到的原因；代號跟後端 MISS_REASONS 一樣 */
+const MISS_REASONS = {tired: "太累", busy: "臨時有事", underestimated: "時間估太少"};
+/* 實際花的時間（選填）：只拿來讓下次估時更準，不影響進度 */
+function actualTimeField(s, d) {
+  const plan = Math.round(hrs(s) * 60), picks = [plan - 30, plan, plan + 30, plan + 60].filter(n => n >= 15);
+  return `<div class="field">實際花了多久？（選填，排定 ${plan} 分鐘）<div class="chips">
+    ${reportChoices("actual", picks, d.actual, " 分")}
+    <input class="inp" type="number" min="5" max="600" value="${d.actual || ""}" name="actual" data-civalue
+      aria-label="實際花了幾分鐘" inputmode="numeric" placeholder="分鐘" style="width:90px"></div>
+    <small>記下來，下次估時會用你自己的速度。</small></div>`;
+}
 function sessionReportForm(s, d) {
   return `<form data-ciform="${s.id}">
+    ${d.status === "missed" ? `<div class="field">為什麼沒做到？（選填）<div class="chips">
+      ${Object.entries(MISS_REASONS).map(([k, label]) => `<button class="btn sm" type="button" data-cireason="${k}" aria-pressed="${d.reason === k}">${label}</button>`).join("")}</div></div>` : actualTimeField(s, d)}
     ${d.status === "partial" ? `<div class="field">這段大約完成多少？<div class="chips">
       ${reportChoices("progress", [25, 50, 75], d.progress, "%")}
       <input class="inp" type="number" min="1" max="99" value="${d.progress || ""}" name="progress" data-civalue aria-label="完成比例（百分比）" inputmode="numeric" placeholder="%" style="width:90px" required></div></div>
@@ -1798,11 +1924,11 @@ function sessionReportForm(s, d) {
       <input class="inp" type="number" min="5" max="120" value="${d.remaining || ""}" name="remaining" data-civalue
         aria-label="預估還需要幾分鐘" inputmode="numeric" placeholder="分鐘" style="width:90px" required ${d.stage_done ? "disabled" : ""}></div></div>` : ""}
     ${d.status === "missed" ? "<small>這段標記為沒做，剩下的時間會補排。</small>" : ""}
-    <label class="field">${d.status === "missed" ? "沒做到的原因（選填）" : "做到哪裡（選填）"}
+    <label class="field">${d.status === "missed" ? "補充說明（選填）" : "做到哪裡（選填）"}
       <input class="inp" maxlength="200" data-cinote="${s.id}" value="${esc(d.note || "")}"
         ${d.status === "partial" ? 'placeholder="例如：讀到第 20 頁"' : ""}></label>
     ${d.status !== "missed" && s.stage ? `<label class="check"><input type="checkbox" data-cistage="${s.id}" ${d.stage_done ? "checked" : ""}>「${esc(s.stage)}」整個階段也完成了</label>` : ""}
-    <div class="acts"><button class="btn sm pink" type="submit">${d.status === "done" ? "儲存紀錄" : "預覽補排"}</button><button class="btn sm" type="button" data-cicancel="${s.id}">取消</button></div></form>`;
+    <div class="acts"><button class="btn sm pink" type="submit">${d.status === "done" ? "儲存紀錄" : "預覽補排"}</button><button class="btn sm" type="button" data-cicancel="${s.id}">${d.auto ? "跳過" : "取消"}</button></div></form>`;
 }
 
 /* 目標頁 */
@@ -2230,7 +2356,7 @@ function syncGoalType() {
   const staged = !!editingGoal && t === "deadline" && !reminder;
   $("#stageEdit").hidden = !staged;
   if (staged && gsRows.length) $("#totalField").hidden = true;  // 有階段時，總時數＝各階段加總
-  $("#goalSubmit").textContent = editingGoal ? "儲存並重新排程" : reminder ? "記下截止" : "排進行事曆";
+  $("#goalSubmit").textContent = editingGoal ? "儲存" : reminder ? "記下截止" : "先看看怎麼排";
   drawGoalStages();
 }
 /* 編輯目標裡的階段：名稱、時數、提早讀完打勾（日期由排程對齊行事曆時段，不用填） */
@@ -2276,7 +2402,7 @@ function goalEstimate() {
     const f = $("#goalForm"), scope = f.scope.value.trim();
     if (!scope || f.querySelector("[name=type]:checked").value !== "deadline") return $("#goalEst").textContent = "";
     const r = await post("/api/estimate", {title: f.title.value, kind: f.querySelector("[name=kind]:checked").value, scope, familiarity: f.familiarity.value});
-    $("#goalEst").textContent = r.estimate ? `估計約 ${fmtH(r.estimate.hours)}（讀到 ${r.estimate.unit_names.length} 個單元：${r.estimate.unit_names.slice(0, 6).join("、")}${r.estimate.unit_names.length > 6 ? "…" : ""}）`
+    $("#goalEst").textContent = r.estimate ? `估計約 ${fmtH(r.estimate.hours)}（讀到 ${r.estimate.unit_names.length} 個單元：${r.estimate.unit_names.slice(0, 6).join("、")}${r.estimate.unit_names.length > 6 ? "…" : ""}）。依據：${r.estimate.basis}`
       : "讀不出章節，可以寫成「Ch3–Ch7」或用頓號分開主題";
   }, 350);
 }
@@ -2301,7 +2427,7 @@ $("#savedRangeForm").addEventListener("submit", async e => {
   const savedRanges = S.settings.blocked_ranges || [];
   if (!savedRanges.some(r => r.id === id)) return toast("找不到這段全天行程。", true);
   const blocked_ranges = savedRanges.map(r => r.id === id ? {...r, title, start, end} : r);
-  if (await tool("update_settings", {blocked_ranges}, "已更新全天行程")) $("#savedRangeDlg").close();
+  if (await PlanPreview.run([{name: "update_settings", args: {blocked_ranges}}], "已更新全天行程")) $("#savedRangeDlg").close();
 });
 function openEvent(id = null) {
   const f = $("#eventForm"), e = id ? eventOf(id) : null;
@@ -2458,9 +2584,9 @@ function pendingHTML(p) {
   const mv = (a.moves || []).slice(0, 3).map(m => `<li>「${esc(m.from.goal)}」${sl(m.from)} → ${sl(m.to)}</li>`).join("");
   const moved = (a.moves || []).length ? `；會挪動 ${a.moves.length} 段讀書時間：` : a.sessions_added ? `；會排 ${a.sessions_added} 段讀書時間` : "";
   // 預覽：確認前就看得到新的讀書時段會排在哪
-  const add = a.added || [];
-  const soon = add.length ? `<small>會排在：</small><ul class="soon">${add.slice(0, 5).map(x => `<li>${esc(x.goal)}${x.stage ? `｜${esc(x.stage)}` : ""} ${sl(x)}</li>`).join("")}
-    ${add.length > 5 ? `<li>還有 ${add.length - 5} 段（到 ${mdw(add[add.length - 1].date)}）</li>` : ""}</ul>` : "";
+  const add = a.added || [], item = x => `<li>${esc(x.goal)}${x.stage ? `｜${esc(x.stage)}` : ""} ${sl(x)}</li>`;
+  const soon = add.length ? `<small>會排在：</small><ul class="soon">${add.slice(0, 5).map(item).join("")}</ul>
+    ${add.length > 5 ? `<details><summary>還有 ${add.length - 5} 段（到 ${mdw(add[add.length - 1].date)}）</summary><ul class="soon">${add.slice(5).map(item).join("")}</ul></details>` : ""}<small>確認後，到行事曆點那一天，還可以改每一段的時間。</small>` : "";
   return `<div class="pend" id="pend-${p.id}"><b>待你確認的修改</b>
     <div>${esc(p.summary)}</div>
     <small>影響預覽：${V[a.verdict] || "—"}${fixed ? `，會解決 ${fixed} 個問題` : ""}${moved}</small>
@@ -2834,10 +2960,10 @@ async function clearChatHistory() {
 }
 
 document.addEventListener("click", async e => {
-  const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-didit],[data-skip],[data-opt],[data-makeupgoal]," +
+  const b = e.target.closest("[data-close],[data-day],[data-view],[data-mark],[data-makeup],[data-skip],[data-opt],[data-makeupgoal]," +
     "[data-editgoal],[data-delgoal],[data-newgoal],[data-newevent],[data-editevent],[data-delevent],[data-import],[data-sug]," +
     "[data-co],[data-approve],[data-reject],[data-copy-line],[data-share-line],[data-addname],[data-unnote],[data-useslot],[data-saveanyway],[data-thenmove],[data-inclass]," +
-    "[data-ci],[data-cichoice],[data-cicancel],[data-repeatmakeup],[data-chgshow],[data-chgok],[data-report],[data-repkind]," +
+    "[data-ci],[data-cichoice],[data-cireason],[data-cicancel],[data-repeatmakeup],[data-chgshow],[data-chgok],[data-report],[data-repkind]," +
     "[data-conflict-edit],[data-calendar-date],[data-mkconfirm],[data-mkcancel],[data-mkpreview],[data-availability]");
   if (!b) return;
   const d = b.dataset;
@@ -2867,7 +2993,7 @@ document.addEventListener("click", async e => {
     const [id, status] = d.ci.split("|");
     const s = [...S.today_view.sessions, ...S.today_view.missed].find(item => item.id === id);
     if (!s) return;
-    ciDraft[id] = {status, progress: null, remaining: null, note: s.note || "", stage_done: false};
+    ciDraft[id] = {status, progress: null, remaining: null, actual: s.actual_minutes || null, reason: s.miss_reason || "", note: s.note || "", stage_done: false};
     renderToday();
     $(`[data-ciform="${id}"] [name=progress]`)?.focus();
   }
@@ -2877,6 +3003,11 @@ document.addEventListener("click", async e => {
     input.value = value;
     input.dispatchEvent(new Event("input", {bubbles: true}));
   }
+  else if (d.cireason) {  // 再按一次就取消選擇
+    const draft = ciDraft[b.closest("form").dataset.ciform];
+    draft.reason = draft.reason === d.cireason ? "" : d.cireason;
+    b.parentElement.querySelectorAll("[data-cireason]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.cireason === draft.reason)));
+  }
   else if (d.cicancel) { delete ciDraft[d.cicancel]; renderToday(); }
   else if (d.chgshow !== undefined) showChanges(S.changes);
   else if (d.chgok !== undefined) markChangesSeen(S.changes?.seq);
@@ -2885,12 +3016,11 @@ document.addEventListener("click", async e => {
   else if (d.day) { selected = d.day; renderCal(false); renderDetail(true); }
   else if (d.view) { view = d.view; anchor = selected || S.today; renderCal(true); }
   else if (d.makeup) await openMakeup("reschedule_missed", d.makeup === "all" ? {} : {session_id: d.makeup});
-  else if (d.didit) tool("mark_session", {session_id: d.didit, status: "done"}, "記上了，花開了 ✿");
   else if (d.skip) tool("mark_session", {session_id: d.skip, status: "skipped"}, "好，這段就不補了");
   else if (d.opt) {
     const o = JSON.parse(d.opt);
     if (o.tool === "reschedule_missed") return openMakeup(o.tool, o.args);
-    if (await confirmBox(`${o.label}？`) && await tool(o.tool, o.args, "已調整目標", {changesDialog: false})) {
+    if (await PlanPreview.run([{name: o.tool, args: o.args}], `已調整：${o.label}`)) {
       if ($("#repDlg").open) openReport(REP.kind, REP.day);
     }
   }
@@ -2975,9 +3105,13 @@ document.addEventListener("change", async e => {
   if (t.closest("#setForm")) SET_DIRTY = true;
   if (t.matches("[data-mkdate],[data-mktime]")) dirtyMakeup();
   if (t.dataset.mark) {
+    const id = t.dataset.mark;
+    // 在今天頁打勾完成：順便問實際花多久（可以跳過）
+    if (t.checked && t.closest(".today-session")) ciDraft[id] = {status: "done", actual: null, reason: "", note: S.sessions.find(s => s.id === id)?.note || "", stage_done: false, auto: true};
+    else delete ciDraft[id];
     const ok = await tool("mark_session", {session_id: t.dataset.mark, status: t.checked ? "done" : "planned"},
       t.checked ? "已完成 ✿" : "已改回還沒做", {changesDialog: false});
-    if (!ok) t.checked = !t.checked;
+    if (!ok) { delete ciDraft[id]; t.checked = !t.checked; }
   }
   if (t.dataset.cinote) ciDraft[t.dataset.cinote].note = t.value;
   if (t.dataset.cistage) {
@@ -3022,19 +3156,19 @@ $("#goalForm").addEventListener("submit", async e => {
       steps.push({name: "set_goal_stages", args: {goal_id: g.id, sync_total: true,
         stages: rows.map(r => ({title: r.title.trim(), hours: Math.max(0.5, +r.hours || 1), done: !!r.done}))}});
     }
-    if (await tools(steps, `已更新「${args.title}」並重新排程`)) $("#goalDlg").close();
+    if (await PlanPreview.run(steps, `已更新「${args.title}」`)) $("#goalDlg").close();
     return;
   }
   if (type === "weekly") {
     const days = +f.days_per_week.value;
-    if (await tool("add_goal", {...base, type, weekly_hours: +f.weekly_hours.value, ...(days ? {days_per_week: days} : {})},
+    if (await PlanPreview.run([{name: "add_goal", args: {...base, type, weekly_hours: +f.weekly_hours.value, ...(days ? {days_per_week: days} : {})}}],
       days ? `已新增「${base.title}」，${days === 7 ? "每天" : `每週 ${days} 天`}各排一段` : `已新增「${base.title}」，排進每週的空檔了`)) { $("#goalDlg").close(); location.hash = "goals"; }
     return;
   }
   const goal = {...base, ...extra, type, due: f.due.value, due_time: f.due_time.value,
     total_hours: f.total_hours.value ? +f.total_hours.value : null, reminder_only: f.reminder_only.checked};
   const message = goal.reminder_only ? `已記下「${goal.title}」的截止時間` : `「${goal.title}」排進行事曆了 ✿`;
-  if (await tool("add_goal", goal, message)) {
+  if (await PlanPreview.run([{name: "add_goal", args: goal}], message)) {
     $("#goalDlg").close();
     location.hash = goal.reminder_only ? "cal" : "goals";
   }
@@ -3063,6 +3197,8 @@ document.addEventListener("submit", async e => {
     args.progress_percent = f.elements.progress.valueAsNumber;
     if (!d.stage_done) args.remaining_minutes = f.elements.remaining.valueAsNumber;
   }
+  if (d.status !== "missed" && f.elements.actual.value) args.actual_minutes = f.elements.actual.valueAsNumber;
+  if (d.status === "missed" && d.reason) args.miss_reason = d.reason;
   if (d.stage_done) args.stage_done = true;
   if (d.status !== "done") {
     await openMakeup("report_session", args);
@@ -3217,7 +3353,7 @@ $("#importApply").onclick = async () => {
     else e.date = r.date;
     return e;
   });
-  if (await tool("add_events", {events})) $("#importDlg").close();
+  if (await PlanPreview.run([{name: "add_events", args: {events}}], `已匯入 ${events.length} 筆行程`)) $("#importDlg").close();
 };
 
 $("#prevW").onclick = () => { anchor = view === "week" ? add(monday(anchor), -7) : add(anchor.slice(0, 8) + "01", -1); selected = null; renderCal(true); };
@@ -3228,9 +3364,9 @@ $("#setForm").addEventListener("submit", async e => {
   e.preventDefault();
   if (busy) return;
   const f = e.target;
-  const ok = await tool("update_settings", {weekday_windows: windowsFromSlots(SET_DRAFT.weekday), weekend_windows: windowsFromSlots(SET_DRAFT.weekend),
+  const ok = await PlanPreview.run([{name: "update_settings", args: {weekday_windows: windowsFromSlots(SET_DRAFT.weekday), weekend_windows: windowsFromSlots(SET_DRAFT.weekend),
     weekday_hours: +f.weekday_hours.value, weekend_hours: +f.weekend_hours.value, max_goal_hours_per_day: +f.max_goal_hours_per_day.value,
-    session_minutes: +f.session_minutes.value}, "已儲存可讀書時間，重新排程完成");
+    session_minutes: +f.session_minutes.value}}], "已儲存可讀書時間，重新排程完成");
   if (ok) { SET_DIRTY = false; renderSettings(true); }
 });
 $("#setCancel").onclick = () => { if (busy) return; renderSettings(true); toast("已取消尚未儲存的設定"); };

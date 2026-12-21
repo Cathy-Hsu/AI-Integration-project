@@ -165,10 +165,11 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(core.goal_flavor("作業系統期末", "report"), "report")  # 使用者選的優先
 
     def test_estimate_uses_own_history(self):
-        hist = [{"title": "作業系統期中考 Ch1–Ch6", "kind": "exam", "units": 6, "hours": 6}]
+        hist = [{"title": "作業系統期中考 Ch1–Ch6", "kind": "exam", "units": 6, "hours": 6, "measured": 1}]
         units = core.parse_scope("Ch7-Ch12")
         est = core.estimate_hours(hist, "作業系統期末考", "exam", units)
-        self.assertAlmostEqual(est["per_unit"], 1.0)
+        self.assertEqual(est["hours"], 6)  # 上次 6 章共 6 小時（已含複習），這次 6 章也是 6 小時
+        self.assertIn("實際花了", est["basis"])
         self.assertIn("作業系統期中考", est["basis"])
         weak = core.estimate_hours(hist, "作業系統期末考", "exam", units, "weak")
         good = core.estimate_hours(hist, "作業系統期末考", "exam", units, "good")
@@ -215,6 +216,55 @@ class ScopeTest(unittest.TestCase):
         self.assertEqual(d["history"][-1]["units"], 4)
         est = core.estimate_hours(d["history"], "作業系統期末考", "exam", core.parse_scope("Ch5-Ch8"))
         self.assertIn("作業系統期中考", est["basis"])
+        self.assertNotIn("實際花了", est["basis"])  # 沒人回報過實際時間，不能說是實際
+
+    def finished(self, familiarity="normal", **report):
+        """建一個 4 章的目標，把每段都回報做完，再標成完成。"""
+        d = blank(today=day(-10))
+        ops.apply(d, "add_goal", {"title": "作業系統期中考", "due": day(-2), "kind": "exam", "scope": "Ch1-Ch4",
+                                  "total_hours": 4, "familiarity": familiarity})
+        d["settings"]["today"] = day(0)
+        for s in [s for s in d["sessions"] if s["status"] == "planned"]:
+            ops.report_session(d, s["id"], "done", **{k: f(s) for k, f in report.items()})
+        ops.apply(d, "update_goal", {"goal_id": d["goals"][0]["id"], "done": True})
+        return d
+
+    def test_actual_minutes_drive_next_estimate(self):
+        double = lambda s: int(core.session_hours(s) * 120)  # noqa: E731
+        d = self.finished(actual_minutes=double)
+        h = d["history"][-1]
+        self.assertEqual((h["hours"], h["measured"]), (8, 1))  # 排 4 小時、每段都花兩倍時間
+        self.assertEqual(core.goal_progress(d, d["goals"][0], core.get_today(d["settings"]))["done_hours"], 4)  # 進度不受影響
+        est = core.estimate_hours(d["history"], "作業系統期末考", "exam", core.parse_scope("Ch5-Ch8"))
+        self.assertEqual(est["hours"], 8)
+        self.assertIn("實際花了", est["basis"])
+
+    def test_same_familiarity_is_not_applied_twice(self):
+        d = self.finished("weak", actual_minutes=lambda s: int(core.session_hours(s) * 60))
+        units = core.parse_scope("Ch5-Ch8")
+        same = core.estimate_hours(d["history"], "作業系統期末考", "exam", units, "weak")
+        self.assertEqual(same["hours"], 4)
+        self.assertLess(core.estimate_hours(d["history"], "作業系統期末考", "exam", units)["hours"], 4)
+
+    def test_measured_history_beats_planned_history(self):
+        hist = [{"title": "作業系統期中考", "kind": "exam", "units": 4, "hours": 4},
+                {"title": "統計學小考", "kind": "exam", "units": 2, "hours": 6, "measured": 1}]
+        est = core.estimate_hours(hist, "作業系統期末考", "exam", core.parse_scope("Ch5-Ch8"))
+        self.assertEqual(est["hours"], 12)
+
+    def test_unreported_sessions_follow_reported_ratio(self):
+        def s(**kw):
+            return {"start": "18:00", "end": "19:00", "status": "done", **kw}
+        total, measured = core.actual_total([s(actual_minutes=90), s(), s(status="missed")])
+        self.assertEqual((total, measured), (3, 0.5))
+        self.assertEqual(core.actual_total([s(status="partial", done_minutes=30)]), (0.5, 1))
+        self.assertEqual(core.actual_total([]), (0, 0))
+
+    def test_reopened_goal_keeps_one_history_row(self):
+        d = self.finished()
+        for done in (False, True):
+            ops.apply(d, "update_goal", {"goal_id": d["goals"][0]["id"], "done": done})
+        self.assertEqual(len(d["history"]), 1)
 
 
 class CheckEventTest(unittest.TestCase):

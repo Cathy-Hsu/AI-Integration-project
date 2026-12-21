@@ -54,6 +54,7 @@ DEMO_WORDS = re.compile(r"demo|驗收|發表|口試|面試|答辯|比賽|競賽|
 KIND_FLAVOR = {"exam": "exam", "report": "report", "other": "default"}
 FAMILIARITY = {"good": 0.6, "normal": 1.0, "weak": 1.6}  # 很熟／普通／不太熟 → 每單元時數倍率
 FAMILIARITY_LABEL = {"good": "很熟", "normal": "普通", "weak": "不太熟"}
+MISS_REASONS = {"tired": "太累", "busy": "臨時有事", "underestimated": "時間估太少"}  # 沒做到的原因
 UNIT_RATE = {"exam": 1.5, "report": 2.0, "demo": 2.0, "default": 1.5}  # 沒有紀錄時，每章／每單元的預設時數
 DEFAULT_TOTAL = {"exam": 20.0, "report": 12.0, "demo": 8.0, "default": 10.0}
 
@@ -115,6 +116,42 @@ def credit(s: dict) -> float:
     if s["status"] == "partial":
         return min(session_hours(s), max(0, int(s.get("done_minutes") or 0)) / 60)
     return 0.0
+
+
+def is_measured(h: dict) -> bool:
+    """這筆過去紀錄是不是大部分來自使用者回報的實際時間（舊紀錄沒有 measured，當作排定時數）。"""
+    return float(h.get("measured") or 0) >= 0.5
+
+
+def actual_total(sessions: list[dict], extra_hours: float = 0.0) -> tuple[float, float]:
+    """一個目標實際花的總時數，與其中有實際紀錄的比例。
+
+    進度（credit）算的是「排定內容完成多少」，跟真的花多久是兩回事。沒回報實際時間的時段，
+    用有回報的時段算出的「實際 ÷ 排定」比例推估；extra_hours 是在時段外做完的階段時數，也照比例推估。"""
+    known = guess = planned = actual = 0.0
+    for s in sessions:
+        h = credit(s)
+        if s["status"] in ("done", "partial") and s.get("actual_minutes"):
+            known += s["actual_minutes"] / 60
+            planned, actual = planned + h, actual + s["actual_minutes"] / 60
+        elif s["status"] == "partial" and s.get("progress_percent") is None:
+            known += h  # 直接回報「做了幾分鐘」，本身就是實際時間
+        else:
+            guess += h
+    total = known + (guess + extra_hours) * (actual / planned if planned else 1.0)
+    return total, known / total if total else 0.0
+
+
+def report_insights(sessions: list[dict]) -> dict:
+    """從回報整理出「時間估得準不準」與「為什麼沒做到」；只算使用者真的填過的，不推測。"""
+    timed = [s for s in sessions if s["status"] in ("done", "partial") and s.get("actual_minutes")]
+    reasons: dict[str, int] = {}
+    for s in sessions:
+        if s["status"] == "missed" and s.get("miss_reason") in MISS_REASONS:
+            reasons[s["miss_reason"]] = reasons.get(s["miss_reason"], 0) + 1
+    return {"timed": len(timed), "planned_hours": round(sum(credit(s) for s in timed), 1),
+            "actual_hours": round(sum(s["actual_minutes"] for s in timed) / 60, 1),
+            "reasons": dict(sorted(reasons.items(), key=lambda kv: -kv[1]))}
 
 
 def planning_credit(s: dict) -> float:
@@ -216,38 +253,62 @@ def group_label(units: list[str]) -> str:
 
 def estimate_hours(history: list[dict], title: str, kind: str, units: list[str],
                    familiarity: str = "normal") -> dict | None:
-    """依範圍估總時數：先找自己過去最像的目標實際花的時間，沒有就用同種類的平均，再沒有用預設值；
-    再依熟悉程度調整。回傳 {hours, per_unit, review, basis}；沒有範圍就回 None。"""
+    """依範圍估總時數。依據的優先順序：有實際時間紀錄的相似目標 → 有實際時間紀錄的同類目標
+    → 只有排定時數的紀錄（同樣先相似、再同類）→ 預設值。回傳 {hours, per_unit, study, review, units, basis}；沒有範圍就回 None。
+
+    過去紀錄的時數已經包含複習，所以估出來的是「總時數」，再從裡面切出複習，不能另外再加一次。
+    過去紀錄也含當時的熟悉程度，先除掉當時的倍率、再乘這次的，才不會重複調整。"""
     if not units:
         return None
     flavor = goal_flavor(title, kind)
     mult = FAMILIARITY.get(familiarity, 1.0)
+    share, floor = (0.3, 1.0) if flavor == "exam" else (0.15, 0.5)  # 複習佔閱讀時數的比例、至少幾小時
     rows = [h for h in history or [] if h.get("units") and h.get("hours")]
-    best, score = None, 0.0
     q = text_grams(title)
-    for h in rows:
+
+    def then(h: dict) -> float:
+        return FAMILIARITY.get(h.get("familiarity") or "normal", 1.0)
+
+    def similarity(h: dict) -> float:
         g = text_grams(h["title"])
-        sc = len(q & g) / len(q | g) if q | g else 0
-        if sc > score:
-            best, score = h, sc
-    if best and score >= 0.15:
-        rate = best["hours"] / best["units"]
-        basis = f"你上次「{best['title']}」{best['units']} 個單元實際花了 {best['hours']:g} 小時（每單元約 {rate:.1f} 小時）"
-    else:
-        same = [h for h in rows if goal_flavor(h["title"], h.get("kind")) == flavor]
-        if same:
-            rate = sum(h["hours"] for h in same) / sum(h["units"] for h in same)
-            basis = f"你過去 {len(same)} 個同類目標平均每單元 {rate:.1f} 小時"
+        return len(q & g) / len(q | g) if q | g else 0
+
+    total, basis = None, ""
+    for measured in (True, False):
+        pool = [h for h in rows if is_measured(h) == measured]
+        best = max(pool, key=similarity, default=None)
+        same = [h for h in pool if goal_flavor(h["title"], h.get("kind")) == flavor]
+        verb = "實際花了" if measured else "排了"
+        if best and similarity(best) >= 0.15:
+            rate = best["hours"] / best["units"] / then(best)
+            basis = (f"你上次「{best['title']}」{best['units']} 個單元{verb} {best['hours']:g} 小時"
+                     f"（每單元約 {best['hours'] / best['units']:.1f} 小時，含複習）")
+            if then(best) != mult:
+                was = FAMILIARITY_LABEL.get(best.get("familiarity") or "normal", "普通")
+                basis += f"；上次是「{was}」，這次是「{FAMILIARITY_LABEL[familiarity]}」，已換算"
+        elif same:
+            rate = sum(h["hours"] / then(h) for h in same) / sum(h["units"] for h in same)
+            basis = f"你過去 {len(same)} 個同類目標平均每單元{verb} {rate:.1f} 小時（含複習）"
+            if familiarity != "normal":
+                basis += f"；你選了「{FAMILIARITY_LABEL[familiarity]}」，乘上 {mult:g}"
         else:
-            rate = UNIT_RATE[flavor]
-            basis = f"預設每單元 {rate:g} 小時（還沒有你自己的紀錄，做完幾個目標後會越估越準）"
-    rate *= mult
-    if familiarity != "normal":
-        basis += f"；你選了「{FAMILIARITY_LABEL[familiarity]}」，乘上 {mult:g}"
-    study = len(units) * rate
-    review = max(1.0, study * 0.3) if flavor == "exam" else max(0.5, study * 0.15)
-    study, review = round_half(study), round_half(review)  # 先各自取整，說明裡的數字加起來才會等於總數
-    return {"hours": study + review, "per_unit": round(rate, 2), "study": study,
+            continue
+        if not measured:
+            basis += "；這是排定的時數，回報時填實際時間會更準"
+        total = len(units) * rate * mult
+        break
+    if total is None:
+        rate = UNIT_RATE[flavor]
+        basis = f"預設每單元 {rate:g} 小時，再加複習（還沒有你自己的紀錄）"
+        if familiarity != "normal":
+            basis += f"；你選了「{FAMILIARITY_LABEL[familiarity]}」，乘上 {mult:g}"
+        study = len(units) * rate * mult
+    else:
+        study = total / (1 + share)
+    # 先各自取整，說明裡的數字加起來才會等於總數
+    review = max(floor, round_half(study * share))
+    study = round_half(study) if total is None else max(0.5, round_half(total) - review)
+    return {"hours": study + review, "per_unit": round(study / len(units), 2), "study": study,
             "review": review, "units": len(units), "basis": basis}
 
 
@@ -1134,6 +1195,10 @@ def _session_line(s: dict, goals: dict) -> str:
     if s["status"] == "partial":
         extra = (f"（約完成 {s['progress_percent']}%）" if s.get("progress_percent") is not None
                  else f"（做了 {credit(s) * 60:.0f} 分鐘）")
+    if s["status"] in ("done", "partial") and s.get("actual_minutes"):
+        extra += f"（實際花了 {s['actual_minutes']} 分鐘）"
+    if s["status"] == "missed" and s.get("miss_reason") in MISS_REASONS:
+        extra += f"（{MISS_REASONS[s['miss_reason']]}）"
     if s.get("note"):
         extra += f"：{s['note']}"
     return f"{mark} {s['start']}–{s['end']} {goals[s['goal_id']]['title']}{stage}{extra}"
@@ -1197,6 +1262,13 @@ def weekly_report(data: dict, today: date, week_start: date | None = None) -> di
         best = max(by_day, key=by_day.get)
         if by_day[best]:
             lines.append(f"讀最多的一天：{md(best)}（{by_day[best]:g} 小時）")
+    ins = report_insights(ss)
+    if ins["timed"]:
+        diff = ins["actual_hours"] - ins["planned_hours"]
+        lines.append(f"估時準不準：{ins['timed']} 段有記實際時間，排定 {ins['planned_hours']:g} 小時、實際 {ins['actual_hours']:g} 小時"
+                     + (f"（{'多' if diff > 0 else '少'}花 {abs(diff):.1f} 小時）" if abs(diff) >= 0.05 else "（剛剛好）"))
+    if ins["reasons"]:
+        lines.append("沒做到的原因：" + "、".join(f"{MISS_REASONS[k]} {n} 次" for k, n in ins["reasons"].items()))
     lines += ["", "各目標："]
     for r in review["goals"]:
         word = {"done": "✓ 達成", "behind": f"沒做到 {r['missed']:g} 小時", "on_track": "進行中"}[r["status"]]

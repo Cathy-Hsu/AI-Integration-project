@@ -165,6 +165,40 @@ class ReportSessionTest(unittest.TestCase):
         self.assertTrue(ok)
 
 
+    def test_actual_minutes_and_reason_are_saved_and_audited(self):
+        for args in ({"status": "done", "actual_minutes": 75}, {"status": "missed", "miss_reason": "tired"},
+                     {"status": "partial", "progress_percent": 50, "remaining_minutes": 30, "actual_minutes": 60}):
+            d = setup_two_goals()
+            s = next(s for s in d["sessions"] if s["date"] == TODAY.isoformat() and s["goal_id"] == "g1")
+            args = {"session_id": s["id"], **args}
+            before = {"sessions": [dict(x) for x in d["sessions"]]}
+            ops.apply(d, "report_session", args)
+            self.assertEqual(s.get("actual_minutes"), args.get("actual_minutes"))
+            self.assertEqual(s.get("miss_reason"), args.get("miss_reason"))
+            self.assertTrue(agents.verify_write("report_session", args, before, d)[0])
+            ops.apply(d, "mark_session", {"session_id": s["id"], "status": "planned"})
+            self.assertFalse(set(ops.REPORT_FIELDS) & set(s))  # 改回還沒做：回報內容一起清掉
+
+    def test_actual_minutes_and_reason_reject_nonsense(self):
+        for args in ({"status": "missed", "actual_minutes": 30}, {"status": "done", "miss_reason": "tired"},
+                     {"status": "missed", "miss_reason": "lazy"}, {"status": "done", "actual_minutes": 0},
+                     {"status": "done", "actual_minutes": 9999}):
+            with self.subTest(args), self.assertRaises(ValueError):
+                ops.apply(self.d, "report_session", {"session_id": self.s["id"], **args})
+        self.assertEqual(self.s["status"], "planned")
+
+    def test_weekly_report_shows_estimate_accuracy_and_reasons(self):
+        text = core.weekly_report(self.d, TODAY)["text"]
+        self.assertNotIn("估時準不準", text)  # 沒人填過就不顯示
+        ops.apply(self.d, "report_session", {"session_id": self.s["id"], "status": "done", "actual_minutes": 150})
+        other = next(s for s in self.d["sessions"] if s["status"] == "planned")
+        other["date"] = TODAY.isoformat()
+        ops.apply(self.d, "report_session", {"session_id": other["id"], "status": "missed", "miss_reason": "busy"})
+        text = core.weekly_report(self.d, TODAY)["text"]
+        self.assertIn("實際 2.5 小時", text)
+        self.assertIn("臨時有事 1 次", text)
+
+
 class StatsReportTest(unittest.TestCase):
     def test_stats_and_reports(self):
         d = setup_two_goals()
