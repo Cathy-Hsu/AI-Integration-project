@@ -493,6 +493,14 @@ class DateTableTest(unittest.TestCase):
         self.assertIn("2026-12-18=這週五（今天）", text)
         self.assertIn("2026-12-22=下週二", text)
 
+    def test_registered_prompt_sends_rules(self):
+        """實際經 MCP 送出的 planner_agent 要含規則，不能只有日期表。"""
+        import asyncio
+        import planner_server_mcp as server
+        sent = asyncio.run(server.mcp.get_prompt("planner_agent", {"today": "2026-12-18"}))
+        self.assertIn("規則：", sent.messages[0].content.text)
+        self.assertIn("2026-12-18=這週五（今天）", sent.messages[0].content.text)
+
 
 if __name__ == "__main__":
     unittest.main()
